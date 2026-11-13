@@ -1,0 +1,75 @@
+"""Virtual camera sink, tested against a fake pyvirtualcam so no OBS device is touched."""
+
+import sys
+import types
+
+import numpy as np
+import pytest
+
+from webcam_fx.config import Config
+from webcam_fx.perception import SyntheticPerception
+from webcam_fx.pipeline import Pipeline, run
+from webcam_fx.sinks import NullSink, VirtualCamSink
+from webcam_fx.sources import SyntheticSource
+from webcam_fx.stats import Stats
+
+
+class _FakeCamera:
+    def __init__(self, width: int, height: int, fps: int, fmt: object) -> None:
+        self.device = "Fake Virtual Camera"
+        self.size = (width, height)
+        self.frames: list[np.ndarray] = []
+        self.closed = False
+
+    def send(self, image: np.ndarray) -> None:
+        self.frames.append(image.copy())
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _fake_module(camera: object) -> types.ModuleType:
+    module = types.ModuleType("pyvirtualcam")
+    module.Camera = camera  # type: ignore[attr-defined]
+    module.PixelFormat = types.SimpleNamespace(BGR="bgr")  # type: ignore[attr-defined]
+    return module
+
+
+def test_sends_resized_frames_and_closes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pyvirtualcam", _fake_module(_FakeCamera))
+    sink = VirtualCamSink(320, 180, 30)
+    assert sink.device == "Fake Virtual Camera"
+    sink.send(np.zeros((180, 320, 3), np.uint8))
+    sink.send(np.zeros((480, 640, 3), np.uint8))  # camera delivered another size
+    assert [f.shape for f in sink._cam.frames] == [(180, 320, 3)] * 2
+    sink.close()
+    assert sink._cam.closed
+
+
+def test_missing_backend_is_a_clear_runtime_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_backend(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("virtual camera output could not be started")
+
+    monkeypatch.setitem(sys.modules, "pyvirtualcam", _fake_module(no_backend))
+    with pytest.raises(RuntimeError, match="OBS Studio"):
+        VirtualCamSink(320, 180, 30)
+
+
+def test_missing_package_is_a_clear_runtime_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pyvirtualcam", None)  # makes the import fail
+    with pytest.raises(RuntimeError, match="uv sync --extra vcam"):
+        VirtualCamSink(320, 180, 30)
+
+
+def test_virtual_camera_gets_the_frame_without_the_stats_overlay(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(sys.modules, "pyvirtualcam", _fake_module(_FakeCamera))
+    source = SyntheticSource(320, 180, n_frames=3)
+    reference = SyntheticSource(320, 180, n_frames=3)
+    clean = [reference.read() for _ in range(3)]
+    vcam = VirtualCamSink(320, 180, 30)
+    run(source, [NullSink(), vcam], Pipeline(Config(), SyntheticPerception(source)), Stats())
+    assert len(vcam._cam.frames) == 3
+    for sent, frame in zip(vcam._cam.frames, clean, strict=True):
+        assert frame is not None and np.array_equal(sent, frame.image)

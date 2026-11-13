@@ -1,0 +1,77 @@
+"""All tunable constants in one place. A TOML loader is V1; defaults are the MVP."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+@dataclass(frozen=True, slots=True)
+class CaptureConfig:
+    camera: int = 0
+    width: int = 1280
+    height: int = 720
+    fps: int = 30
+
+
+@dataclass(frozen=True, slots=True)
+class StatsConfig:
+    window: int = 120  # frames in the rolling window
+
+
+@dataclass(frozen=True, slots=True)
+class PerceptionConfig:
+    models_dir: Path = Path(__file__).resolve().parents[2] / "models"
+    infer_width: int = 640  # models run on a downscaled copy; both resize internally anyway
+    mask_ema: float = 0.6  # weight of the newest mask; lower = smoother but laggier
+    num_hands: int = 2
+
+
+@dataclass(frozen=True, slots=True)
+class BackgroundConfig:
+    alpha: float = 0.03  # running-average rate for already-known pixels
+    margin_px: int = 24  # stay this far from the person so edge halos never leak in
+    safe_threshold: float = 0.1  # mask value below which a pixel counts as background
+    fill_every: int = 15  # frames between recomputing the fill for unknown pixels
+
+
+@dataclass(frozen=True, slots=True)
+class GestureConfig:
+    min_score: float = 0.6  # classifier score below this is ignored
+    hold_s: float = 0.3  # a gesture must persist this long before it fires
+    release_s: float = 0.15  # dropouts shorter than this do not count as a release
+    cooldown_s: float = 1.5  # minimum time between two firings of the same gesture
+    # MediaPipe gesture category -> action name understood by the pipeline
+    actions: dict[str, str] = field(
+        default_factory=lambda: {
+            "Victory": "disintegrate",
+            "Thumb_Up": "restore",
+            "Closed_Fist": "glitch",
+        }
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class DisintegrateConfig:
+    block_px: int = 5  # particle size at 720p height; scaled with the frame
+    sweep_s: float = 1.2  # time for the dissolve front to cross the person
+    life_s: float = 0.9  # flight time of one particle
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class GlitchConfig:
+    split_px: int = 8  # red/blue channel offset at 720p height
+    bands: int = 6  # horizontal bands displaced at any moment
+    max_shift_px: int = 60
+    hold_frames: int = 3  # frames a band layout stays before being re-rolled
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    capture: CaptureConfig = field(default_factory=CaptureConfig)
+    stats: StatsConfig = field(default_factory=StatsConfig)
+    perception: PerceptionConfig = field(default_factory=PerceptionConfig)
+    background: BackgroundConfig = field(default_factory=BackgroundConfig)
+    gestures: GestureConfig = field(default_factory=GestureConfig)
+    disintegrate: DisintegrateConfig = field(default_factory=DisintegrateConfig)
+    glitch: GlitchConfig = field(default_factory=GlitchConfig)

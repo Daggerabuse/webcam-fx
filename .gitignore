@@ -1,0 +1,16 @@
+.venv/
+.idea/
+__pycache__/
+*.pyc
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+dist/
+models/
+# local recordings and benchmark output never go in the repo
+CHECKLIST.md
+MODELS.md
+REPORT.md
+*.mp4
+*.avi
+bench_*.json
