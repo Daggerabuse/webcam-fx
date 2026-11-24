@@ -26,6 +26,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--width", type=int, default=d.width)
     p.add_argument("--height", type=int, default=d.height)
     p.add_argument("--fps", type=int, default=d.fps)
+    p.add_argument(
+        "--camera-format",
+        choices=["auto", "mjpg", "yuy2"],
+        default=d.format,
+        help="pixel format to request; auto asks for MJPG and keeps whatever the camera gives. "
+        "If MJPG is refused (auto or mjpg) the camera falls back to 640x480",
+    )
     p.add_argument("--source", help="video file path, or 'synthetic'")
     p.add_argument("--bench", type=int, metavar="N", help="headless run of N frames")
     p.add_argument(
@@ -34,9 +41,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="keep this effect running from the first frame (for benchmarks and demos)",
     )
     p.add_argument("--vcam", action="store_true", help="also send to the OBS virtual camera")
+    p.add_argument(
+        "--vcam-overlay", action="store_true", help="show the stats overlay on the virtual camera"
+    )
     args = p.parse_args(argv)
 
-    capture = CaptureConfig(args.camera, args.width, args.height, args.fps)
+    capture = CaptureConfig(args.camera, args.width, args.height, args.fps, args.camera_format)
+    width, height = args.width, args.height
     config = Config(capture=capture)
     source: FrameSource | None = None
     perceiver: Perceiver | None = None
@@ -53,7 +64,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             source = VideoFileSource(args.source)
             perceiver = Perception(config.perception)
         else:
-            source = ThreadedSource(CameraSource(capture))
+            camera = CameraSource(capture)
+            source = ThreadedSource(camera)
+            # The negotiated size, not the requested one: the camera may have fallen back.
+            width, height = camera.width, camera.height
+            print(f"camera: {camera.info}", file=sys.stderr)
             perceiver = Perception(config.perception)
         pipeline = Pipeline(config, perceiver)
         if args.effect == "disintegrate":
@@ -73,7 +88,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             sinks = [preview]
             if args.vcam:
                 try:
-                    vcam = VirtualCamSink(args.width, args.height, args.fps)
+                    vcam = VirtualCamSink(width, height, args.fps)
+                    vcam.overlay = args.vcam_overlay
                     sinks.append(vcam)
                     print(f"virtual camera: {vcam.device}", file=sys.stderr)
                 except RuntimeError as e:

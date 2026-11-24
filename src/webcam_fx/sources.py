@@ -1,5 +1,6 @@
 """Frame sources: camera, video file, synthetic, and a drop-oldest threaded wrapper."""
 
+import sys
 import threading
 import time
 from pathlib import Path
@@ -24,20 +25,53 @@ class CameraSource:
         if not self._cap.isOpened():
             self._cap.release()
             raise RuntimeError(f"cannot open camera {config.camera}")
-        # FOURCC first: uncompressed YUY2 caps most webcams at low fps at 720p
-        self._cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*"MJPG"))
-        self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, config.width)
-        self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, config.height)
-        self._cap.set(cv2.CAP_PROP_FPS, config.fps)
+        want = "YUY2" if config.format == "yuy2" else "MJPG"  # auto: ask for MJPG, keep the result
+        self._configure(want, config.width, config.height, config.fps)
+        size = (config.width, config.height)
+        if want == "MJPG" and self._fourcc() != want and size != (640, 480):
+            print(
+                f"camera refused MJPG (gave {self._fourcc()}); falling back to 640x480",
+                file=sys.stderr,
+            )
+            self._configure(want, 640, 480, config.fps)
+        # What the driver negotiated, which can differ from what was requested above.
+        self.width = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        self.height = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        self.info: dict[str, object] = {
+            "reported_fps": round(self._cap.get(cv2.CAP_PROP_FPS), 2),
+            "width": self.width,
+            "height": self.height,
+            "fourcc": self._fourcc(),
+        }
         self._index = 0
 
+    def _fourcc(self) -> str:
+        code = int(self._cap.get(cv2.CAP_PROP_FOURCC))
+        return "".join(chr((code >> 8 * i) & 0xFF) for i in range(4))
+
+    def _configure(self, fourcc: str, width: int, height: int, fps: int) -> None:
+        # FOURCC last: measured on DSHOW, setting the height afterwards reverts it to YUY2.
+        # Other drivers want it first, so try that order too and trust only the read-back.
+        props = [
+            (cv2.CAP_PROP_FRAME_WIDTH, width),
+            (cv2.CAP_PROP_FRAME_HEIGHT, height),
+            (cv2.CAP_PROP_FPS, fps),
+            (cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc(*fourcc)),
+        ]
+        for order in (props, props[-1:] + props[:-1]):
+            for prop, value in order:
+                self._cap.set(prop, value)
+            if self._fourcc() == fourcc:
+                return
+
     def read(self) -> Frame | None:
+        t0 = time.perf_counter()
         ok, image = self._cap.read()
         t = time.perf_counter()
         if not ok:
             return None
         self._index += 1
-        return Frame(cast(Image, image), t, self._index - 1)
+        return Frame(cast(Image, image), t, self._index - 1, t - t0)
 
     def close(self) -> None:
         self._cap.release()
@@ -107,6 +141,7 @@ class SyntheticSource:
 class ThreadedSource:
     def __init__(self, inner: FrameSource) -> None:
         self._inner = inner
+        self.info: dict[str, object] = getattr(inner, "info", {})  # camera facts, if any
         self._cond = threading.Condition()
         self._slot: Frame | None = None
         self._ended = False

@@ -37,12 +37,20 @@ class Stats:
         self._t_sent: deque[float] = deque(maxlen=window)
         self._latency: deque[float] = deque(maxlen=window)
         self._stages: deque[dict[str, float]] = deque(maxlen=window)
+        self._captured: deque[tuple[float, int]] = deque(maxlen=window)
+        self._read: deque[float] = deque(maxlen=window)
         self._last_index: int | None = None
+        self.camera: dict[str, object] = {}  # CameraSource.info; empty for other sources
         self.dropped = 0
         self.frames = 0
 
     def frame_done(
-        self, t_captured: float, t_sent: float, index: int, stages: dict[str, float]
+        self,
+        t_captured: float,
+        t_sent: float,
+        index: int,
+        stages: dict[str, float],
+        read_s: float = 0.0,
     ) -> None:
         if self._last_index is not None and index > self._last_index + 1:
             self.dropped += index - self._last_index - 1
@@ -51,12 +59,39 @@ class Stats:
         self._t_sent.append(t_sent)
         self._latency.append(t_sent - t_captured)
         self._stages.append(stages)
+        self._captured.append((t_captured, index))
+        if read_s > 0:
+            self._read.append(read_s)
 
     @property
     def fps(self) -> float:
         if len(self._t_sent) < 2:
             return 0.0
         return (len(self._t_sent) - 1) / (self._t_sent[-1] - self._t_sent[0])
+
+    @property
+    def capture_fps(self) -> float:
+        """Frames the source delivered per second, including ones the pipeline dropped."""
+        if len(self._captured) < 2:
+            return 0.0
+        (t0, i0), (t1, i1) = self._captured[0], self._captured[-1]
+        return (i1 - i0) / (t1 - t0) if t1 > t0 else 0.0
+
+    def read_ms(self, percentile: float) -> float:
+        """Time the capture thread was blocked in the camera read, per frame."""
+        if not self._read:
+            return 0.0
+        return float(np.percentile(self._read, percentile)) * 1000
+
+    def capture(self) -> dict[str, object]:
+        """Camera-side numbers; empty unless the source is a camera."""
+        if not self.camera and not self._read:
+            return {}
+        return {
+            **self.camera,
+            "delivered_fps": round(self.capture_fps, 2),
+            "read_ms": {f"p{p}": round(self.read_ms(p), 2) for p in (50, 95)},
+        }
 
     def latency_ms(self, percentile: float) -> float:
         if not self._latency:
@@ -74,13 +109,20 @@ class Stats:
             for k in names
         }
 
+    @property
+    def stage_max_ms(self) -> dict[str, float]:
+        """Slowest frame in the window per stage: shows which stage a latency spike is in."""
+        return {k: max(s[k] for s in self._stages if k in s) * 1000 for k in self.stage_ms}
+
     def summary(self) -> dict[str, object]:
         return {
             "frames": self.frames,
             "fps": round(self.fps, 2),
             "latency_ms": {f"p{p}": round(self.latency_ms(p), 2) for p in (50, 95, 99)},
             "stage_ms": {k: round(v, 2) for k, v in self.stage_ms.items()},
+            "stage_max_ms": {k: round(v, 2) for k, v in self.stage_max_ms.items()},
             "dropped": self.dropped,
+            "capture": self.capture(),
         }
 
     def to_markdown(self) -> str:
@@ -90,7 +132,13 @@ class Stats:
         rows = [("frames", s["frames"]), ("fps", s["fps"])]
         rows += [(f"latency_ms {k}", v) for k, v in lat.items()]
         rows += [(f"stage_ms {k}", v) for k, v in stages.items()]
+        rows += [(f"stage_max_ms {k}", round(v, 2)) for k, v in self.stage_max_ms.items()]
         rows.append(("dropped", s["dropped"]))
+        for k, v in self.capture().items():
+            if isinstance(v, dict):
+                rows += [(f"capture {k} {p}", x) for p, x in v.items()]
+            else:
+                rows.append((f"capture {k}", v))
         return "\n".join(["| metric | value |", "|---|---|"] + [f"| {k} | {v} |" for k, v in rows])
 
 
@@ -98,12 +146,25 @@ def draw_overlay(image: Image, stats: Stats, extra: Sequence[str] = ()) -> None:
     lines = [
         f"FPS {stats.fps:.1f}",
         f"latency p50 {stats.latency_ms(50):.1f} ms  p95 {stats.latency_ms(95):.1f} ms",
-        *(f"{k} {v:.2f} ms" for k, v in stats.stage_ms.items()),
+        *(
+            f"{k} {v:.2f} ms  max {m:.0f}"
+            for (k, v), m in zip(stats.stage_ms.items(), stats.stage_max_ms.values(), strict=True)
+        ),
         f"dropped {stats.dropped}",
         *extra,
     ]
+    if c := stats.capture():
+        # Delivered far below reported means the camera, not the pipeline, sets the FPS.
+        lines[1:1] = [
+            f"camera {c.get('width')}x{c.get('height')} {c.get('fourcc')}: "
+            f"reports {c.get('reported_fps')} fps, delivers {stats.capture_fps:.1f}",
+            f"camera read p50 {stats.read_ms(50):.1f} ms  p95 {stats.read_ms(95):.1f} ms",
+        ]
     font = cv2.FONT_HERSHEY_SIMPLEX
     for i, text in enumerate(lines):
-        org = (12, 30 + i * 28)
-        cv2.putText(image, text, org, font, 0.7, (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(image, text, org, font, 0.7, (255, 255, 255), 1, cv2.LINE_AA)
+        x, y = 12, 30 + i * 28
+        # Outline from shifted copies at the same thickness: in OpenCV 5 a thicker stroke
+        # has wider glyph advances, so a thick shadow drifts right of the text.
+        for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1)):
+            cv2.putText(image, text, (x + dx, y + dy), font, 0.7, (0, 0, 0), 1, cv2.LINE_AA)
+        cv2.putText(image, text, (x, y), font, 0.7, (255, 255, 255), 1, cv2.LINE_AA)

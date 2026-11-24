@@ -1,3 +1,4 @@
+import cv2
 import numpy as np
 
 from webcam_fx.config import DisintegrateConfig, GlitchConfig
@@ -118,3 +119,17 @@ def test_glitch_is_deterministic_for_a_seed() -> None:
         effect.trigger("glitch", _ctx(source))
         outs.append([effect.render(_ctx(source)) for _ in range(8)])
     assert all(np.array_equal(a, b) for a, b in zip(*outs, strict=True))
+
+
+def test_hidden_state_shows_exactly_the_background_over_person_and_halo() -> None:
+    # Live report: a faint silhouette while hidden. The composite itself must leave no
+    # residual opacity: exactly the background on the person and an 8 px halo around it.
+    source = SyntheticSource(320, 180)
+    effect = Disintegrate(DisintegrateConfig())
+    effect.trigger("disintegrate", _ctx(source))
+    _play(effect, source, 70)
+    assert effect.state == "hidden"
+    ctx = _ctx(source)
+    halo = cv2.dilate(ctx.mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))) > 0
+    out = effect.render(ctx)
+    assert np.array_equal(out[halo], ctx.background[halo])

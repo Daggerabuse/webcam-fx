@@ -73,3 +73,51 @@ def test_virtual_camera_gets_the_frame_without_the_stats_overlay(
     assert len(vcam._cam.frames) == 3
     for sent, frame in zip(vcam._cam.frames, clean, strict=True):
         assert frame is not None and np.array_equal(sent, frame.image)
+
+
+class _KeepingSink:
+    overlay = True
+
+    def __init__(self) -> None:
+        self.frames: list[np.ndarray] = []
+
+    def send(self, image: np.ndarray) -> None:
+        self.frames.append(image)
+
+    def close(self) -> None:
+        pass
+
+
+def _run_recording_background_input(
+    show_stats: bool, sinks: list[object]
+) -> tuple[list[np.ndarray], np.ndarray]:
+    source = SyntheticSource(320, 180, n_frames=5)
+    pipeline = Pipeline(Config(), SyntheticPerception(source))
+    learned_from: list[np.ndarray] = []  # the arrays themselves, so later drawing shows
+    update = pipeline.background.update
+
+    def recording_update(frame: np.ndarray, mask: np.ndarray) -> None:
+        learned_from.append(frame)
+        update(frame, mask)
+
+    pipeline.background.update = recording_update  # type: ignore[method-assign]
+    run(source, sinks, pipeline, Stats(), show_stats=show_stats)  # type: ignore[arg-type]
+    return learned_from, pipeline.background.estimate()
+
+
+def test_overlay_is_drawn_on_a_preview_only_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pyvirtualcam", _fake_module(_FakeCamera))
+    reference = SyntheticSource(320, 180, n_frames=5)
+    clean = [reference.read() for _ in range(5)]
+    preview, vcam = _KeepingSink(), VirtualCamSink(320, 180, 30)
+    learned_from, background = _run_recording_background_input(True, [preview, vcam])
+    _, background_no_overlay = _run_recording_background_input(False, [NullSink()])
+
+    assert np.array_equal(background, background_no_overlay)
+    for frame, seen, shown, sent in zip(
+        clean, learned_from, preview.frames, vcam._cam.frames, strict=True
+    ):
+        assert frame is not None
+        assert np.array_equal(seen, frame.image)  # never drawn on, even after the update
+        assert np.array_equal(sent, frame.image)
+        assert not np.array_equal(shown, frame.image)  # the preview does get the overlay

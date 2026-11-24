@@ -120,7 +120,9 @@ class Disintegrate:
         lh, lw = self._release.shape
         small = cv2.resize(ctx.mask, (lw, lh), interpolation=cv2.INTER_AREA)
         # Cover slightly more than the mask so no outline of the person is left behind.
-        hide = cv2.GaussianBlur(cv2.dilate(small, np.ones((7, 7), np.uint8)), (5, 5), 0)
+        # ~12 px disc at full res (a square kernel left diagonal steps), then a feather.
+        disc = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+        hide = cv2.GaussianBlur(cv2.dilate(small, disc), (5, 5), 0)
         if self.state == "hidden":
             visible = np.zeros_like(small)
         else:

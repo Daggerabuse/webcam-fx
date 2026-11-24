@@ -39,7 +39,7 @@ class Pipeline:
         mask, hands = self.perceiver(frame, timer)
         with timer.stage("background"):
             self.background.update(frame.image, mask)
-            background = self.background.estimate()
+            background = self.background.estimate(match_exposure=True)
         t = frame.t_captured
         # Clamp so a stall (or the first frame) cannot make an animation jump.
         dt = 1 / 30 if self._last_t is None else min(max(t - self._last_t, 0.0), 0.1)
@@ -73,7 +73,9 @@ class Pipeline:
             self._pending.append("glitch")
 
     def status(self) -> list[str]:
-        lines = [f"background known: {self.background.coverage:.0%}"]
+        lines = [f"background known: {self.background.coverage:.0%}", self.background.status]
+        if self.background.coverage < 0.95:
+            lines.append("step out of frame to capture background")
         active = [e.name for e in self.effects if e.active]
         if active:
             lines.append(f"effects: {', '.join(active)} ({self.disintegrate.state})")
@@ -93,26 +95,34 @@ def run(
     poll_key: Callable[[], int] | None = None,
 ) -> None:
     timer = StageTimer()
+    stats.camera = getattr(source, "info", {})
     n = 0
     while max_frames is None or n < max_frames:
-        frame = source.read()
+        # Timed so the stage times add up to the frame interval: with a camera this is
+        # mostly idle time waiting for the next frame, not work.
+        with timer.stage("source_wait"):
+            frame = source.read()
         if frame is None:
             break
         n += 1
         image = pipeline.process(frame, timer)
-        # Clean frame to the virtual camera first; the overlay is then drawn in place.
+        # Clean frame to the virtual camera first, so the overlay work does not delay it.
         with timer.stage("output"):
             for sink in sinks:
                 if not sink.overlay:
                     sink.send(image)
+        shown = image
         if show_stats:
             with timer.stage("overlay"):
-                draw_overlay(image, stats, pipeline.status())
+                # A copy: image may be the source's frame or one the pipeline still holds.
+                shown = image.copy()
+                draw_overlay(shown, stats, pipeline.status())
         with timer.stage("output"):
             for sink in sinks:
                 if sink.overlay:
-                    sink.send(image)
-        stats.frame_done(frame.t_captured, time.perf_counter(), frame.index, timer.take())
+                    sink.send(shown)
+        t_sent = time.perf_counter()
+        stats.frame_done(frame.t_captured, t_sent, frame.index, timer.take(), frame.read_s)
         if poll_key is not None:
             key = poll_key()
             if key in (ord("q"), 27):

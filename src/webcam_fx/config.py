@@ -10,6 +10,7 @@ class CaptureConfig:
     width: int = 1280
     height: int = 720
     fps: int = 30
+    format: str = "auto"  # auto | mjpg | yuy2; auto asks for MJPG and keeps what the camera gives
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,7 +31,20 @@ class BackgroundConfig:
     alpha: float = 0.03  # running-average rate for already-known pixels
     margin_px: int = 24  # stay this far from the person so edge halos never leak in
     safe_threshold: float = 0.1  # mask value below which a pixel counts as background
+    # Mask dropouts: a person pixel stays unlearnable, and the person counts as present,
+    # until the mask has been empty there for this many consecutive frames.
+    absent_frames: int = 15
     fill_every: int = 15  # frames between recomputing the fill for unknown pixels
+    # Global-change guard: mean abs difference (0-255) between the frame and the learned
+    # background over known non-person pixels, after dividing out a per-channel gain (so
+    # exposure changes do not count); above it nothing is learned (lens covered).
+    guard_threshold: float = 25.0
+    guard_hold_s: float = 8.0  # a change lasting this long is a new scene: re-learn it
+    # Exposure matching: per-channel gain live/stored, measured in a ring from ring_px to
+    # margin_px around the person (outside the hide region, inside the frozen margin).
+    ring_px: int = 16
+    gain_max: float = 2.0  # gain is clamped to [1/gain_max, gain_max]; 1.0 disables it
+    gain_ema: float = 0.3  # weight of the newest per-frame estimate
 
 
 @dataclass(frozen=True, slots=True)

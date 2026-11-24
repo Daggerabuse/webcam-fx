@@ -14,6 +14,7 @@ class Frame:
     image: Image
     t_captured: float  # time.perf_counter() right after the capture call returned
     index: int  # sequence number assigned by the source; gaps mean dropped frames
+    read_s: float = 0.0  # seconds blocked in the camera read; 0 = not a camera
 
 
 @dataclass(frozen=True, slots=True)

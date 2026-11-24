@@ -1,3 +1,5 @@
+import contextlib
+import io
 import time
 from pathlib import Path
 
@@ -5,7 +7,8 @@ import cv2
 import numpy as np
 import pytest
 
-from webcam_fx.sources import SyntheticSource, ThreadedSource, VideoFileSource
+from webcam_fx.config import CaptureConfig
+from webcam_fx.sources import CameraSource, SyntheticSource, ThreadedSource, VideoFileSource
 from webcam_fx.types import Frame
 
 
@@ -53,6 +56,78 @@ def test_video_file_roundtrip(tmp_path: Path) -> None:
 def test_video_file_missing(tmp_path: Path) -> None:
     with pytest.raises(RuntimeError):
         VideoFileSource(tmp_path / "nope.avi")
+
+
+_MJPG, _YUY2 = cv2.VideoWriter.fourcc(*"MJPG"), cv2.VideoWriter.fourcc(*"YUY2")
+
+
+class FakeCapture:
+    """Stands in for cv2.VideoCapture, with the DSHOW quirk seen on the real camera."""
+
+    mjpg_supported = True
+    last: "FakeCapture"
+
+    def __init__(self, index: int, backend: int) -> None:
+        self.props: dict[int, float] = {
+            cv2.CAP_PROP_FOURCC: _YUY2,
+            cv2.CAP_PROP_FRAME_WIDTH: 640,
+            cv2.CAP_PROP_FRAME_HEIGHT: 480,
+            cv2.CAP_PROP_FPS: 30,
+        }
+        self.requested: list[float] = []  # every fourcc asked for
+        FakeCapture.last = self
+
+    def isOpened(self) -> bool:  # noqa: N802
+        return True
+
+    def set(self, prop: int, value: float) -> bool:
+        if prop == cv2.CAP_PROP_FOURCC:
+            self.requested.append(value)
+            if value == _MJPG and not self.mjpg_supported:
+                return False
+        self.props[prop] = value
+        if prop == cv2.CAP_PROP_FRAME_HEIGHT:
+            self.props[cv2.CAP_PROP_FOURCC] = _YUY2  # a size change resets the format
+        return True
+
+    def get(self, prop: int) -> float:
+        return self.props[prop]
+
+    def release(self) -> None:
+        pass
+
+
+@pytest.fixture
+def fake_capture(monkeypatch: pytest.MonkeyPatch) -> type[FakeCapture]:
+    monkeypatch.setattr(cv2, "VideoCapture", FakeCapture)
+    monkeypatch.setattr(FakeCapture, "mjpg_supported", True)
+    return FakeCapture
+
+
+@pytest.mark.parametrize("fmt", ["auto", "mjpg"])
+def test_camera_mjpg_sticks_and_is_reported(fake_capture: type[FakeCapture], fmt: str) -> None:
+    src = CameraSource(CaptureConfig(format=fmt))
+    assert src.info == {"reported_fps": 30.0, "width": 1280, "height": 720, "fourcc": "MJPG"}
+    assert (src.width, src.height) == (1280, 720)
+
+
+@pytest.mark.parametrize("fmt", ["auto", "mjpg"])
+def test_camera_mjpg_refused_falls_back_to_640x480(
+    fake_capture: type[FakeCapture], monkeypatch: pytest.MonkeyPatch, fmt: str
+) -> None:
+    monkeypatch.setattr(fake_capture, "mjpg_supported", False)
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out):
+        src = CameraSource(CaptureConfig(format=fmt))
+    assert src.info == {"reported_fps": 30.0, "width": 640, "height": 480, "fourcc": "YUY2"}
+    assert (src.width, src.height) == (640, 480)
+    assert "falling back to 640x480" in out.getvalue()
+
+
+def test_camera_yuy2_is_requested_as_asked(fake_capture: type[FakeCapture]) -> None:
+    src = CameraSource(CaptureConfig(format="yuy2"))
+    assert src.info == {"reported_fps": 30.0, "width": 1280, "height": 720, "fourcc": "YUY2"}
+    assert fake_capture.last.requested == [_YUY2]  # MJPG never asked for, no fallback
 
 
 class FakeSource:
