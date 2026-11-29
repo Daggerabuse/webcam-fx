@@ -20,6 +20,9 @@ _FILL = 8  # the unknown-pixel fill is computed at 1/8 resolution
 _GUARD = 8  # the global-change guard samples every 8th pixel
 _GUARD_MIN = 0.05  # known non-person fraction below which the guard cannot judge
 _GAIN_MIN = 50  # ring samples (at 1/4 resolution) needed to re-estimate the gain
+_GUARD_FLOOR = 6.0  # guard limit in the darkest rooms; sensor noise measures 3 to 5
+_GUARD_RELATIVE = 0.25  # guard limit as a fraction of the stored brightness
+_BLACK = 8.0  # stored brightness below which the model is a dark frame, not a room
 
 
 def _disc(radius_px: int) -> MatLike:
@@ -48,6 +51,9 @@ class BackgroundModel:
         self._learned: MatLike | None = None  # pixels the last update learned from
         self._hold_left = 0.0  # seconds until a paused model accepts the new scene
         self._gain = np.ones(3, np.float32)  # per-channel live/stored, see _update_gain
+        # 1/4-scale model from when the person arrived: how far the whole scene has moved.
+        self._ref: npt.NDArray[np.float32] | None = None
+        self._ref_known: npt.NDArray[np.bool_] | None = None
 
     @property
     def status(self) -> str:
@@ -61,7 +67,7 @@ class BackgroundModel:
 
     def reset(self) -> None:
         self._bg = self._known = self._fill = self._changed_since = None
-        self._held = self._learned = None
+        self._held = self._learned = self._ref = self._ref_known = None
         self._frames = 0
         self._gain = np.ones(3, np.float32)
 
@@ -81,9 +87,10 @@ class BackgroundModel:
         if self._bg is None or self._known is None or self._bg.shape[:2] != (h, w):
             self._bg = np.zeros((h, w, 3), np.float32)
             self._known = np.zeros((h, w), np.uint8)
-            self._fill = self._held = None
+            self._fill = self._held = self._ref = self._ref_known = None
             self._changed_since = None
         self._learned = None
+        self._frames += 1  # counted while paused too, or a due fill would rerun every frame
 
         # Grow the person region by a margin before deciding what is safe to learn from.
         small = cv2.resize(mask, (w // _SMALL, h // _SMALL), interpolation=cv2.INTER_LINEAR)
@@ -114,7 +121,6 @@ class BackgroundModel:
         cv2.accumulateWeighted(frame, self._bg, self._config.alpha, mask=seen_before)
         cv2.bitwise_or(self._known, safe, dst=self._known)
         self._learned = safe
-        self._frames += 1
 
     def _update_gain(self, frame: Image, small: MatLike, grown: MatLike) -> None:
         """Track auto-exposure / white balance: live vs stored in a ring around the person.
@@ -126,15 +132,34 @@ class BackgroundModel:
         thr = self._config.safe_threshold
         if not self._person:
             target = np.ones(3, np.float32)  # no person: the whole model tracks live
+            self._ref = self._ref_known = None
         else:
             inner = cv2.dilate(small, _disc(self._config.ring_px))
             lh, lw = small.shape
             step = (slice(0, lh * _SMALL, _SMALL), slice(0, lw * _SMALL, _SMALL))
+            scene = self._scene_gain(frame[step], grown, step)
             ring = (grown >= thr) & (inner < thr) & (self._known[step] > 0)
             if np.count_nonzero(ring) < _GAIN_MIN:
                 return  # too little to measure (person fills the frame): hold
             target = self._median_gain(frame[step][ring], self._bg[step][ring])
+            if scene is not None:
+                # A shadow only darkens the ring, so the ring may darken the patch no
+                # further than the scene away from the person has darkened.
+                target = np.maximum(target, np.minimum(scene, 1))
         self._gain += self._config.gain_ema * (target - self._gain)
+
+    def _scene_gain(
+        self, live: MatLike, grown: MatLike, step: tuple[slice, slice]
+    ) -> npt.NDArray[np.float32] | None:
+        """Live vs the model at the person's arrival, away from them; None if unmeasurable."""
+        assert self._known is not None and self._bg is not None
+        if self._ref is None or self._ref_known is None:
+            self._ref, self._ref_known = self._bg[step].copy(), self._known[step] > 0
+        far = (grown < self._config.safe_threshold) & self._ref_known
+        if np.count_nonzero(far) < _GAIN_MIN:
+            self._ref = self._ref_known = None  # retry once more of the scene is known
+            return None
+        return self._median_gain(live[far][::4], self._ref[far][::4])
 
     def _median_gain(self, live: MatLike, stored: MatLike) -> npt.NDArray[np.float32]:
         """Robust per-channel live/stored ratio of Nx3 samples, clamped to gain_max."""
@@ -164,8 +189,16 @@ class BackgroundModel:
             gain = self._median_gain(live[::4], stored[::4])  # a quarter is plenty
             self._delta_raw = float(np.abs(live - stored).mean())
             self._delta = float(np.abs(live - stored * gain).mean())
-            if self._delta <= self._config.guard_threshold:
+            level = float(stored.mean())
+            # Relative in dim rooms: the clamped gain hides a black frame from a fixed limit.
+            limit = min(max(_GUARD_RELATIVE * level, _GUARD_FLOOR), self._config.guard_threshold)
+            if self._delta <= limit:
                 self._changed_since = None
+            elif level < _BLACK:
+                # The model is a dark frame (camera warm-up, long-covered lens) and the
+                # camera now sees a room. Nothing is worth keeping, even with a person here.
+                self._forget()
+                return False
             elif self._changed_since is None:
                 self._changed_since = now
         if self._changed_since is None:
@@ -177,12 +210,17 @@ class BackgroundModel:
             # the whole scene is re-learned from that one frame.
             return True
         # The change outlasted the hold, so it is the new scene: forget the old one.
+        self._forget()
+        return False
+
+    def _forget(self) -> None:
+        """Drop the learned scene; the current frame then re-learns every safe pixel."""
+        assert self._bg is not None and self._known is not None
         self._bg[:] = 0
         self._known[:] = 0
-        self._fill = None
+        self._fill = self._ref = self._ref_known = None
         self._changed_since = None
         self._gain[:] = 1.0
-        return False
 
     def estimate(self, match_exposure: bool = False) -> Image:
         """Current background as uint8; unknown pixels are filled from their surroundings.

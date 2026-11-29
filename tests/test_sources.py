@@ -75,10 +75,15 @@ class FakeCapture:
             cv2.CAP_PROP_FPS: 30,
         }
         self.requested: list[float] = []  # every fourcc asked for
+        self.reads = 0
         FakeCapture.last = self
 
     def isOpened(self) -> bool:  # noqa: N802
         return True
+
+    def read(self) -> tuple[bool, np.ndarray]:
+        self.reads += 1
+        return True, np.zeros((2, 2, 3), np.uint8)
 
     def set(self, prop: int, value: float) -> bool:
         if prop == cv2.CAP_PROP_FOURCC:
@@ -128,6 +133,13 @@ def test_camera_yuy2_is_requested_as_asked(fake_capture: type[FakeCapture]) -> N
     src = CameraSource(CaptureConfig(format="yuy2"))
     assert src.info == {"reported_fps": 30.0, "width": 1280, "height": 720, "fourcc": "YUY2"}
     assert fake_capture.last.requested == [_YUY2]  # MJPG never asked for, no fallback
+
+
+def test_camera_discards_warm_up_frames(fake_capture: type[FakeCapture]) -> None:
+    src = CameraSource(CaptureConfig(warmup_frames=3))
+    assert fake_capture.last.reads == 3
+    frame = src.read()
+    assert frame is not None and frame.index == 0  # the first frame the app sees
 
 
 class FakeSource:

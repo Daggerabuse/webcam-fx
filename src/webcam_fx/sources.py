@@ -43,6 +43,8 @@ class CameraSource:
             "height": self.height,
             "fourcc": self._fourcc(),
         }
+        for _ in range(config.warmup_frames):
+            self._cap.read()
         self._index = 0
 
     def _fourcc(self) -> str:

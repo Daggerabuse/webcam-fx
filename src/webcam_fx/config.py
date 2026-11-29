@@ -11,6 +11,7 @@ class CaptureConfig:
     height: int = 720
     fps: int = 30
     format: str = "auto"  # auto | mjpg | yuy2; auto asks for MJPG and keeps what the camera gives
+    warmup_frames: int = 10  # discarded at start: webcams can deliver dark frames while settling
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,13 +38,14 @@ class BackgroundConfig:
     fill_every: int = 15  # frames between recomputing the fill for unknown pixels
     # Global-change guard: mean abs difference (0-255) between the frame and the learned
     # background over known non-person pixels, after dividing out a per-channel gain (so
-    # exposure changes do not count); above it nothing is learned (lens covered).
+    # exposure changes do not count); above it nothing is learned (lens covered). In dim
+    # rooms the limit is lower, a quarter of the stored brightness.
     guard_threshold: float = 25.0
     guard_hold_s: float = 8.0  # a change lasting this long is a new scene: re-learn it
     # Exposure matching: per-channel gain live/stored, measured in a ring from ring_px to
     # margin_px around the person (outside the hide region, inside the frozen margin).
     ring_px: int = 16
-    gain_max: float = 2.0  # gain is clamped to [1/gain_max, gain_max]; 1.0 disables it
+    gain_max: float = 1.5  # gain is clamped to [1/gain_max, gain_max]; 1.0 disables it
     gain_ema: float = 0.3  # weight of the newest per-frame estimate
 
 

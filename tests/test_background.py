@@ -294,6 +294,107 @@ def test_gain_returns_to_one_without_a_person() -> None:
     assert np.array_equal(model.estimate(True), model.estimate())
 
 
+def _room(level: int) -> np.ndarray:
+    return np.full((180, 320, 3), level, np.uint8)
+
+
+def test_fill_is_not_recomputed_every_frame_while_paused() -> None:
+    source = SyntheticSource(320, 180)
+    mask = source.mask_for(30)
+    model = BackgroundModel(BackgroundConfig())
+    i = 0
+    while True:  # stop on a frame count where the fill is due, with the person area unknown
+        model.update(_person_frame(source.true_background, mask), mask, i * DT)
+        model.estimate(True)
+        i += 1
+        if model._frames % BackgroundConfig().fill_every == 0:
+            break
+    calls = 0
+    compute = model._compute_fill
+
+    def counted(bg: np.ndarray) -> np.ndarray:
+        nonlocal calls
+        calls += 1
+        return compute(bg)
+
+    model._compute_fill = counted  # type: ignore[method-assign,assignment]
+    moved = _person_frame(source.true_background[::-1, ::-1].copy(), mask)
+    for k in range(30):
+        model.update(moved, mask, (i + k) * DT)
+        model.estimate(True)
+        assert model.paused
+    assert calls <= 3
+
+
+@pytest.mark.parametrize("empty_frames", [30, 0])
+def test_black_first_frame_does_not_stay_behind_the_person(empty_frames: int) -> None:
+    # A dark warm-up frame was stored, the guard paused, and it refused to reset while the
+    # person was in frame: hiding them showed a black silhouette.
+    source = SyntheticSource(320, 180)
+    mask = source.mask_for(30)
+    model = BackgroundModel(BackgroundConfig())
+    model.update(DARK, EMPTY, 0.0)
+    t = 0.0
+    for _ in range(empty_frames):
+        t += DT
+        model.update(_room(120), EMPTY, t)
+    frame = _room(120)
+    frame[mask > 0] = (20, 20, 20)
+    for _ in range(330):
+        t += DT
+        model.update(frame, mask, t)
+    assert not model.paused
+    assert abs(float(model.estimate(True)[mask > 0].mean()) - 120) < 3
+
+
+@pytest.mark.parametrize("level", [40, 20])
+def test_dim_room_does_not_learn_black_frames(level: int) -> None:
+    model = BackgroundModel(BackgroundConfig())
+    model.update(_room(level), EMPTY, 0.0)
+    for i in range(30):
+        model.update(DARK, EMPTY, (i + 1) * DT)
+        assert model.paused
+    assert abs(float(model._bg.mean()) - level) < 0.5  # type: ignore[union-attr]
+
+
+def test_dim_room_with_sensor_noise_keeps_learning() -> None:
+    rng = np.random.default_rng(0)
+    model = BackgroundModel(BackgroundConfig())
+    model.update(_room(20), EMPTY, 0.0)
+    for i in range(60):
+        noisy = np.clip(20 + rng.normal(0, 3, (180, 320, 3)), 0, 255).astype(np.uint8)
+        model.update(noisy, EMPTY, (i + 1) * DT)
+        assert not model.paused
+
+
+@pytest.mark.parametrize("exposure", [1.0, 0.8])
+def test_shadow_around_the_person_does_not_darken_the_patch(exposure: float) -> None:
+    source = SyntheticSource(320, 180)
+    mask = source.mask_for(30)
+    model = BackgroundModel(BackgroundConfig())
+    model.update(_room(150), EMPTY, 0.0)
+    live = round(150 * exposure)
+    shadow = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (61, 61))) > 0
+    frame = _room(live)
+    frame[shadow] = (40, 40, 40)
+    frame[mask > 0] = (20, 20, 20)
+    for i in range(60):
+        model.update(frame, mask, (i + 1) * DT)
+    assert abs(float(model.estimate(True)[mask > 0].mean()) - live) < 5
+
+
+def test_exposure_gain_limit_is_tight() -> None:
+    source = SyntheticSource(320, 180)
+    mask = source.mask_for(30)
+    model = BackgroundModel(BackgroundConfig())
+    model.update(_room(150), EMPTY, 0.0)
+    frame = _room(60)
+    frame[mask > 0] = (20, 20, 20)
+    for i in range(60):
+        model.update(frame, mask, (i + 1) * DT)
+    assert float(model._gain.min()) >= 1 / 1.5 - 0.01
+
+
 def test_person_edges_missed_by_the_mask_do_not_leak() -> None:
     # The segmentation misses 12 px of hair/shoulder halo all round: the person is drawn
     # larger than its mask. The margin must keep those pixels out of the model.
