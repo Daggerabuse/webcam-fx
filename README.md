@@ -1,38 +1,152 @@
 # webcam-fx
 
-Real-time, gesture-driven webcam effects with measured latency. Python, MediaPipe and OpenCV; CPU only; everything runs locally and the app makes no network calls.
+[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
 
-- **Vanish without a clean plate.** The background behind you is learned while you move, so there is no "step out of the frame" step. The overlay shows how much of it is known.
-- **Gestures trigger effects.** Peace sign dissolves you into particles, thumbs up brings you back, a fist toggles a glitch. Gestures are debounced (hold time, release tolerance, cooldown) so they do not fire by accident.
-- **Measured, not claimed.** Every frame is timed per stage; `--bench` prints FPS and latency percentiles.
-- **Virtual camera output** for Discord, OBS, Zoom or Teams, without the debug overlay.
+Real-time, gesture-driven webcam effects. Make a peace sign and you vanish from your own video, leaving the room behind you. Give a thumbs up and you come back. It runs locally on the CPU and can feed Discord, Zoom, Teams or OBS through a virtual camera.
 
-Status: MVP. The pipeline is verified on synthetic input and a generated clip; live camera and OBS checks are listed in `CHECKLIST.md`.
+Inspired by VanishCam by Nicovic17; no code from it is used.
 
-## Run
+## What it does
+
+- **Vanish effects:** four ways to disappear, each with a matching reverse when you return.
+- **Learned background:** the room behind you is learned while you move, or captured once as a clean plate.
+- **Gesture control:** gestures are debounced, so ordinary hand movement should not trigger them.
+- **Toggle effects:** an echo trail and a glitch can run on their own or on top of a vanish.
+- **Measured performance:** every frame is timed per stage, and `--bench` prints FPS and latency.
+
+## Requirements
+
+- Windows 10 or 11 for live camera use, because the camera is opened through DirectShow. The tests and synthetic mode also run on Ubuntu.
+- Python 3.13 and [uv](https://docs.astral.sh/uv/). uv can install the right Python for you.
+- A webcam.
+- [OBS Studio](https://obsproject.com/) 26 or newer, only for virtual camera output.
+
+## Install
+
+Clone this repository, then from its folder:
 
 ```
 uv sync --extra vcam                      # omit --extra vcam for preview only
 uv run python scripts/fetch_models.py     # one-time model download, hash-checked
-uv run webcam-fx                          # camera 0, preview window
-uv run webcam-fx --vcam                   # also send to the OBS virtual camera
 ```
+
+## Quick start
+
+```
+uv run webcam-fx                          # camera 0, preview window
+uv run webcam-fx --vcam                   # also send to the virtual camera
+```
+
+1. Move around for a few seconds, or step out of frame, until the overlay shows `background known` near 100%.
+2. Hold a peace sign for a moment, or press `1`, to vanish.
+3. Give a thumbs up, or press `1` again, to return.
+4. Press `e` to choose a different vanish effect.
+
+## Keys and gestures
+
+The preview window must have focus for keys to work.
 
 | Gesture | Key | Action |
 |---|---|---|
-| Peace sign (Victory) | `1` | dissolve into particles and stay hidden |
-| Thumbs up | `1` | reassemble |
+| Peace sign | `1` | vanish and stay hidden |
+| Thumbs up | `1` | reappear |
 | Fist | `2` | toggle glitch |
-| | `d` | cycle debug view: output, mask, background |
-| | `r` | forget the learned background |
-| | `c` | capture a clean plate: step out during the countdown; press again to re-capture, `r` returns to continuous learning |
-| | `s` | toggle stats overlay |
-| | `l` | append current stats to `webcam-fx-stats.jsonl` (numbers only, git-ignored) |
+| | `3` | toggle echo trail |
+| | `e` | select the next vanish effect (applies once the current one is idle) |
+| | `c` | capture a clean plate; press again to re-capture |
+| | `r` | forget the background and return to continuous learning |
+| | `d` | cycle view: output, mask, background |
+| | `s` | toggle the stats overlay |
+| | `l` | append current stats to the stats log |
 | | `q` / `Esc` | quit |
 
-Other options: `--camera N`, `--width/--height/--fps`, `--source FILE|synthetic`, `--bench N`, `--effect disintegrate|glitch`.
+## Effects
 
-The virtual camera needs [OBS Studio](https://obsproject.com/) installed. If it is missing, the app says so and continues with the preview only.
+| Name | Type | What it looks like |
+|---|---|---|
+| `disintegrate` | vanish | you break into drifting particles |
+| `ink-bleed` | vanish | you dissolve from the edges inward, like watercolour |
+| `pixel-dissolve` | vanish | you turn into coarse blocks that flicker out |
+| `refraction` | vanish | you fade out and the room behind you ripples like heat haze, so movement shows faint edges |
+| `echo` | toggle | fading copies of you follow your movement |
+| `glitch` | toggle | colour split and displaced bands on you |
+
+The current effect name appears only in the local preview overlay, never on the virtual camera.
+
+## Useful options
+
+Run `uv run webcam-fx --help` for the full list, including every tuning value and its range.
+
+| Flag | Purpose |
+|---|---|
+| `--vcam` | also send to the virtual camera |
+| `--vanish NAME` | vanish effect selected at start |
+| `--echo` | start with the echo trail on |
+| `--clean-plate` | start by capturing a clean plate |
+| `--camera N` | choose another camera |
+| `--width`, `--height`, `--fps` | requested capture mode |
+| `--camera-format auto\|mjpg\|yuy2` | camera pixel format |
+| `--segmenter general\|landscape` | person segmentation model |
+| `--mask-refine` | experimental: steadier mask and cleaner edges, off by default |
+| `--gesture-v-fallback` | also detect a peace sign from hand landmarks |
+| `--gesture-mirror` | also try recognition on the mirrored frame |
+| `--stats-log FILE.jsonl` | where the `l` key writes |
+| `--source FILE\|synthetic`, `--bench N` | run on a file or generated scene, headless benchmark |
+
+## Continuous learning and clean plate
+
+**Continuous learning** is the default. The app keeps learning every pixel that is safely away from you, so it follows gradual lighting changes and needs no setup. Areas you have never uncovered are a blurred guess until you move.
+
+**Clean plate** gives the sharpest result in a stable room. Press `c`, step out during the 3-second countdown, and the empty room is averaged for at least 3 seconds and then frozen. Frames with a person, dark frames and changed scenes are rejected. If the room never clears, the capture fails and the previous background stays. A frozen plate follows exposure but not a moved camera or a large lighting change, so press `c` to re-capture or `r` to return to continuous learning.
+
+## Virtual camera with OBS
+
+1. Install [OBS Studio](https://obsproject.com/) 26 or newer.
+2. Run `uv sync --extra vcam`.
+3. Run `uv run webcam-fx --vcam`. The console should print `virtual camera: OBS Virtual Camera`.
+4. In Discord, Zoom, Teams or OBS, select **OBS Virtual Camera** as the camera.
+
+OBS provides one virtual camera instance, so do not press **Start Virtual Camera** in OBS while webcam-fx is using it. The virtual camera receives clean video without the stats overlay unless you pass `--vcam-overlay`.
+
+## Troubleshooting
+
+| If you see | Try |
+|---|---|
+| `no virtual camera backend` | install OBS 26 or newer and close its own virtual camera |
+| `model ... not found` | `uv run python scripts/fetch_models.py` |
+| About 10 FPS | add light, or use `--camera-format mjpg` |
+| Dark patch right after startup | `--warmup-frames 30` |
+| Your silhouette forms in the background | `--dropout-max-frames 900`, or use a clean plate |
+| Patch lingers after you leave | `--dropout-diff 30` or `--dropout-max-frames 150` |
+| Patch brightness is off after an exposure change | `--gain-max 1.75` |
+| Stuck on `paused` in a dim room | `--guard-relative 0.35` |
+| Stutter with a high `background` max in the overlay | `--fill-every 30` |
+| Stutter with a high `segment` max in the overlay | `--infer-width 480` |
+| Gestures fire by accident | `--gesture-min-score 0.8` or `--gesture-hold-s 0.5` |
+| Flickering mask edges | try `--mask-refine` |
+
+## Privacy
+
+- Frames are processed locally, in memory. webcam-fx never saves frames, masks or recordings, and never sends them over the network.
+- With `--vcam`, the output video goes to the virtual camera on your computer. Any app you select that camera in receives it, and that app's own privacy terms apply.
+- The stats log (`webcam-fx-stats.jsonl` by default) holds numbers and short state labels, never image data. It is written only when you press `l`.
+- The only network access is `scripts/fetch_models.py`, which you run yourself to download the models.
+
+## Performance
+
+Measured on an Intel i7-14650HX laptop, CPU only, at 1280x720, on 2026-11-24. The input is a generated scene with a large person. The real models run for their cost, without camera pacing or overlay. At 30 FPS, the frame budget is 33.3 ms.
+
+| Effect | Effect stage | Pipeline p50 | Pipeline p95 |
+|---|---|---|---|
+| none | 0 ms | 15.0 ms | 16.3 ms |
+| `glitch` | 4.9 ms | 20.3 ms | 21.8 ms |
+| `disintegrate` | 6.9 ms | 22.3 ms | 24.8 ms |
+| `echo` | 6.9 ms | 22.3 ms | 23.7 ms |
+| `pixel-dissolve` | 9.5 ms | 25.4 ms | 26.7 ms |
+| `ink-bleed` | 9.7 ms | 25.3 ms | 26.9 ms |
+| `refraction` | 11.4 ms | 27.2 ms | 28.7 ms |
+
+A vanish effect with echo and glitch all on, with the overlay drawn, takes about 40 ms (p95 43 ms), which is roughly 24 FPS. `--mask-refine` adds about 4 ms. These numbers exclude the camera, USB, driver and display, and they have not been measured on a live camera.
 
 ## How it works
 
@@ -42,55 +156,25 @@ The virtual camera needs [OBS Studio](https://obsproject.com/) installed. If it 
 [worker thread]  gesture recognition (newest finished result is used)
 ```
 
-- `sources.py`: camera, video file, synthetic scene, and the threaded latest-frame wrapper.
-- `perception.py`: MediaPipe selfie segmentation (mask smoothed over time) and gesture recognition.
-- `background.py`: running average of every pixel safely outside the person, a coverage map, and a blurred fill for pixels never seen.
-- `gestures.py`: per-frame classifications to one-shot actions.
-- `effects/`: `disintegrate` (model mask plus classical particles) and `glitch` (pure image processing).
-- `sinks.py`: preview window, virtual camera, null sink for benchmarks.
-- `stats.py`: per-stage timers, rolling percentiles, overlay.
-
-## Performance
-
-Measured on an Intel i7-14650HX laptop, CPU only, 1280x720, on 2026-11-13.
-
-| Input | Effect | FPS (throughput) | Latency p50 | p95 | p99 |
-|---|---|---|---|---|---|
-| Synthetic scene | none | 81.2 | 11.6 ms | 13.5 ms | 14.2 ms |
-| Synthetic scene | disintegrate, animating throughout | 51.9 | 18.5 ms | 20.9 ms | 22.2 ms |
-| Synthetic scene | glitch | 57.8 | 16.5 ms | 18.6 ms | 20.7 ms |
-| Clip of a real photo, person fills half the frame | disintegrate | 42.6 | 20.6 ms | 32.3 ms | 36.5 ms |
-| Clip of a real photo | disintegrate + glitch | 38.8 | 22.3 ms | 33.3 ms | 39.6 ms |
-
-Mean stage cost with disintegrate on the synthetic scene: segmentation 5.6 ms, background 3.8 ms, effect 6.5 ms, overlay 0.9 ms. Gesture recognition takes 9 to 17 ms but runs on a worker thread, off the frame's critical path.
-
-What the numbers mean:
-
-- **Latency** is pipeline latency: from the moment the capture call returns a frame to the moment the frame has been handed to the outputs. It excludes the camera sensor, USB, driver and the display. Glass-to-glass latency has not been measured yet.
-- **FPS** here is throughput with no camera pacing, so it shows headroom above 30 FPS, not what a 30 FPS camera will deliver.
-- The synthetic scene runs the real models for their cost, but takes the mask from ground truth, because no model sees a person in a drawn ellipse.
-- No live-camera numbers yet.
-
-Reproduce: `uv run webcam-fx --source synthetic --bench 600 --effect disintegrate`.
+To add an effect, create a module in `src/webcam_fx/effects/` that calls `register()`, and import it in `effects/__init__.py`.
 
 ## Known limits
 
-- Background pixels you never uncover are a blurred guess, not real inpainting. Move around for a few seconds first.
 - Your shadow and reflections stay visible after you vanish.
-- Mask quality is limited by the selfie segmentation model (hair, fast motion).
-- MediaPipe's Python package runs on the CPU on Windows; the GPU is unused.
-- Windows only so far (the camera is opened through DirectShow).
+- Mask quality is limited by the segmentation model, especially on hair and fast motion.
+- If the mask misses you for more than 300 frames (10 s at 30 FPS), continuous learning can absorb you into the background.
+- MediaPipe's Python package runs on the CPU on Windows.
 
 ## Development
 
 ```
-uv run pytest          # no camera needed; model tests skip if models are absent
+uv sync
+uv run pytest          # no camera needed; tests that need model files skip
 uv run ruff check
+uv run ruff format --check
 uv run mypy src
 ```
 
-## Licences
+## License
 
-Code: MIT, see `LICENSE`. Models: Apache-2.0, downloaded from Google, see `MODELS.md`. The optional virtual camera dependency `pyvirtualcam` is GPL-2.0; a distribution that bundles it must follow GPL-2.0 terms.
-
-All effects and assets are original and procedural. This project shares no code or assets with other webcam effect apps.
+Code: MIT, see [LICENSE](LICENSE). The models are not included. `scripts/fetch_models.py` downloads them from Google's MediaPipe storage, and they are covered by [Google's terms for those models](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter). The optional virtual camera dependency `pyvirtualcam` is GPL-2.0, so a distribution that bundles it must follow GPL-2.0 terms.
