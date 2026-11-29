@@ -225,6 +225,15 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _close_all(closers: Sequence[Callable[[], None]]) -> None:
+    """Run every close, so one failure cannot leave the camera or a model open."""
+    for close in closers:
+        try:
+            close()
+        except Exception as e:
+            print(f"error while closing: {e}", file=sys.stderr)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = build_parser()
     args = p.parse_args(argv)
@@ -268,7 +277,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.bench:
             sinks = [NullSink()]
             stats = Stats(window=args.bench)
-            run(source, sinks, pipeline, stats, max_frames=args.bench)
+            run(source, sinks, pipeline, stats, max_frames=args.bench, show_stats=False)
             print(stats.to_markdown())
             print(json.dumps(stats.summary()))
         else:
@@ -295,12 +304,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(e, file=sys.stderr)
         return 1
     finally:
-        for sink in sinks:
-            sink.close()
-        if source is not None:
-            source.close()
-        if perceiver is not None:
-            perceiver.close()
+        _close_all(
+            [
+                *(sink.close for sink in sinks),
+                *([source.close] if source is not None else []),
+                *([perceiver.close] if perceiver is not None else []),
+            ]
+        )
     return 0
 
 

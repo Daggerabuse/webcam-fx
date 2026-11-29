@@ -12,6 +12,11 @@ import numpy as np
 from webcam_fx.config import CaptureConfig
 from webcam_fx.types import Frame, Image, Mask
 
+_READ_ATTEMPTS = 30  # consecutive failed reads before the camera counts as gone
+_READ_RETRY_S = 0.03
+_STALL_TIMEOUT_S = 5.0  # no frame for this long ends the stream with an error
+_CLOSE_WAIT_S = 2.0  # how long close() waits for a read in progress
+
 
 class FrameSource(Protocol):
     def read(self) -> Frame | None: ...  # None = end of stream
@@ -67,13 +72,15 @@ class CameraSource:
                 return
 
     def read(self) -> Frame | None:
-        t0 = time.perf_counter()
-        ok, image = self._cap.read()
-        t = time.perf_counter()
-        if not ok:
-            return None
-        self._index += 1
-        return Frame(cast(Image, image), t, self._index - 1, t - t0)
+        for _ in range(_READ_ATTEMPTS):  # a single failed read is not a dead camera
+            t0 = time.perf_counter()
+            ok, image = self._cap.read()
+            t = time.perf_counter()
+            if ok:
+                self._index += 1
+                return Frame(cast(Image, image), t, self._index - 1, t - t0)
+            time.sleep(_READ_RETRY_S)
+        raise RuntimeError(f"camera stopped delivering frames ({_READ_ATTEMPTS} failed reads)")
 
     def close(self) -> None:
         self._cap.release()
@@ -148,18 +155,32 @@ class ThreadedSource:
         self._slot: Frame | None = None
         self._ended = False
         self._stop = False
+        self._error: str | None = None
+        self._done = False  # the capture thread has left its loop
+        self._abandoned = False  # close() gave up waiting: the thread releases the camera
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def _run(self) -> None:
+        try:
+            self._capture()
+        finally:
+            with self._cond:
+                self._done = True
+                release_here = self._abandoned
+            if release_here:
+                self._inner.close()
+
+    def _capture(self) -> None:
         while not self._stop:
+            error = None
             try:
                 frame = self._inner.read()
-            except Exception:
-                frame = None  # a dead capture thread must end the stream, not hang read()
+            except Exception as e:  # a dead capture thread must end the stream, not hang read()
+                frame, error = None, str(e)
             with self._cond:
                 if frame is None:
-                    self._ended = True
+                    self._ended, self._error = True, error
                 else:
                     self._slot = frame  # overwrites an unread frame: drop, never queue
                 self._cond.notify_all()
@@ -168,13 +189,25 @@ class ThreadedSource:
 
     def read(self) -> Frame | None:
         with self._cond:
-            self._cond.wait_for(lambda: self._slot is not None or self._ended or self._stop)
+            arrived = self._cond.wait_for(
+                lambda: self._slot is not None or self._ended or self._stop,
+                timeout=_STALL_TIMEOUT_S,
+            )
+            if not arrived:
+                raise RuntimeError(f"camera stalled: no frame for {_STALL_TIMEOUT_S:g} s")
             frame, self._slot = self._slot, None
+            if frame is None and self._error is not None:
+                raise RuntimeError(self._error)
             return frame
 
     def close(self) -> None:
         with self._cond:
             self._stop = True
             self._cond.notify_all()
-        self._thread.join(timeout=2)
+        self._thread.join(timeout=_CLOSE_WAIT_S)
+        with self._cond:
+            if not self._done:  # releasing during a read is unsafe: the thread does it after
+                self._abandoned = True
+                print("camera read still blocked; releasing it when it returns", file=sys.stderr)
+                return
         self._inner.close()

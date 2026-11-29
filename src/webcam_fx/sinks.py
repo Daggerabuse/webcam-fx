@@ -1,5 +1,6 @@
 """Frame sinks: headless counter, OpenCV preview window, virtual camera."""
 
+import sys
 from typing import Protocol
 
 import cv2
@@ -44,7 +45,10 @@ class PreviewSink:
         return key & 0xFF if key != -1 else -1
 
     def close(self) -> None:
-        cv2.destroyWindow(self._title)
+        try:
+            cv2.destroyWindow(self._title)
+        except cv2.error:
+            pass  # no frame was ever shown, or the user already closed the window
 
 
 class VirtualCamSink:
@@ -55,6 +59,7 @@ class VirtualCamSink:
     """
 
     overlay = False  # people on the call must never see the debug stats
+    _failed = False  # set when a send fails; the preview carries on without this sink
 
     def __init__(self, width: int, height: int, fps: int) -> None:
         try:
@@ -69,10 +74,16 @@ class VirtualCamSink:
         self.device: str = self._cam.device
 
     def send(self, image: Image) -> None:
+        if self._failed:
+            return
         if (image.shape[1], image.shape[0]) != self._size:
             # The camera may deliver a different size than was requested.
             image = cv2.resize(image, self._size)  # type: ignore[assignment]
-        self._cam.send(image)
+        try:
+            self._cam.send(image)
+        except (RuntimeError, OSError) as e:  # the local preview keeps running without it
+            self._failed = True
+            print(f"virtual camera stopped, preview only: {e}", file=sys.stderr)
 
     def close(self) -> None:
         self._cam.close()

@@ -43,6 +43,28 @@ All notable changes to this project are documented here.
 - Guard resets while the person sat in frame during an exposure change.
 - Exposure gain applied twice outside the person.
 - Stair-stepped edges in the learned background and hide region.
+- The virtual camera only ever receives the clean output. The `d` debug views stay in the local preview.
+- Shutdown closes every resource even if one close fails or the preview never opened.
+- A stalled camera ends the session with an error after 5 s, and the camera is never released during a read.
+- A person who moves during a full mask loss is no longer learned into never-seen background after 15 frames.
+- One gesture result can no longer count as a held gesture while the recognizer is busy.
+- A gesture recognizer error pauses gestures instead of ending the stream.
+- Brief camera read failures are retried, and a dead camera is reported with a non-zero exit code.
+- Gestures work at low frame rates and with `--gesture-release-s 0`.
+- A hidden person stays hidden through a mask dropout.
+- A virtual camera failure mid-session no longer stops the preview.
+- `refraction` no longer processes the whole frame on real masks.
+- `--bench` no longer draws the overlay. README performance numbers are re-measured.
+
+### Known issues
+
+- `--echo --effect echo` toggles echo twice, so it starts off.
+- `--bench 0` is treated as no benchmark and can open the real camera. A negative value crashes.
+- `--ring-px` and `--margin-px` can pass validation yet round to the same kernel, which stops exposure matching.
+- A thumbs up during a dissolve is ignored and must be repeated after the cooldown.
+- Caps Lock disables the letter keys, including `q`. `Esc` still quits.
+- An interrupted `fetch_models.py` rewrite can leave a truncated model file.
+- Some flags silently do nothing in certain modes: `--vcam-overlay` without `--vcam`, `--refine-*` without `--mask-refine`, `--mask-ema` with it, `--gesture-v-score` without the fallback or below `--gesture-min-score`, and capture flags with `--source`.
 
 ## 0.1.0 - 2026-11-13
 

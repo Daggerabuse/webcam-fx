@@ -16,7 +16,7 @@ from webcam_fx.perception import Perceiver
 from webcam_fx.sinks import Sink, VirtualCamSink
 from webcam_fx.sources import FrameSource
 from webcam_fx.stats import StageTimer, Stats, append_stats_line, draw_overlay
-from webcam_fx.types import Frame, FrameContext, Image
+from webcam_fx.types import Frame, FrameContext, Image, Mask
 
 _VIEWS = ("output", "mask", "background")
 _VANISH_ACTIONS = ("disintegrate", "restore")
@@ -42,6 +42,7 @@ class Pipeline:
         self.auto_actions: list[str] = []  # fired every frame; used by the benchmark
         self._pending: list[str] = []
         self._last_t: float | None = None
+        self._debug: tuple[Mask, Image] | None = None  # mask and background of the last frame
 
     def process(self, frame: Frame, timer: StageTimer) -> Image:
         mask, hands = self.perceiver(frame, timer)
@@ -63,15 +64,24 @@ class Pipeline:
                 targets = [self._current] if action in _VANISH_ACTIONS else self.toggles
                 for effect in targets:
                     effect.trigger(action, ctx)
+            # While vanishing, a brief mask loss must not bring the person back into view.
+            if self._current.active:
+                ctx.mask = self.background.hide_mask(mask)
             for effect in self.effects:
                 if effect.active:
                     ctx.frame = effect.render(ctx)
-        if self.view == "mask":
-            grey = cv2.convertScaleAbs(mask, alpha=255)
-            return cast(Image, cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR))
+        self._debug = mask, background
+        return ctx.frame
+
+    def preview_image(self, output: Image) -> Image:
+        """What the local preview shows. Debug views must never reach any other sink."""
+        if self.view == "output" or self._debug is None:
+            return output
+        mask, background = self._debug
         if self.view == "background":
             return background
-        return ctx.frame
+        grey = cv2.convertScaleAbs(mask, alpha=255)
+        return cast(Image, cv2.cvtColor(grey, cv2.COLOR_GRAY2BGR))
 
     def handle_key(self, key: int) -> None:
         if key == ord("d"):
@@ -127,8 +137,8 @@ class Pipeline:
             active = [e.name for e in self.effects if e.active]
             if active:
                 lines.append(f"effects: {', '.join(active)} ({self._current.state})")
-        if self.view != "output":
-            lines.append(f"view: {self.view}")
+            if self.view != "output":
+                lines.append(f"view: {self.view}")
         return lines
 
 
@@ -160,11 +170,11 @@ def run(
             for sink in sinks:
                 if not sink.overlay:
                     sink.send(image)
-        shown = public = image
+        shown, public = pipeline.preview_image(image), image
         if show_stats:
             with timer.stage("overlay"):
                 # A copy: image may be the source's frame or one the pipeline still holds.
-                shown = image.copy()
+                shown = shown.copy()
                 draw_overlay(shown, stats, pipeline.status())
                 # --vcam-overlay shows stats on the call, but never the effect names.
                 if any(s.overlay and isinstance(s, VirtualCamSink) for s in sinks):

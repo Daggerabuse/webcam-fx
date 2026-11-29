@@ -106,7 +106,7 @@ Run `uv run webcam-fx --help` for the full list, including every tuning value an
 3. Run `uv run webcam-fx --vcam`. The console should print `virtual camera: OBS Virtual Camera`.
 4. In Discord, Zoom, Teams or OBS, select **OBS Virtual Camera** as the camera.
 
-OBS provides one virtual camera instance, so do not press **Start Virtual Camera** in OBS while webcam-fx is using it. The virtual camera receives clean video without the stats overlay unless you pass `--vcam-overlay`.
+OBS provides one virtual camera instance, so do not press **Start Virtual Camera** in OBS while webcam-fx is using it. The virtual camera receives clean video without the stats overlay unless you pass `--vcam-overlay`. The `d` debug views appear only in the local preview. If the virtual camera fails mid-session, the preview keeps running and the console says so.
 
 ## Troubleshooting
 
@@ -114,6 +114,7 @@ OBS provides one virtual camera instance, so do not press **Start Virtual Camera
 |---|---|
 | `no virtual camera backend` | install OBS 26 or newer and close its own virtual camera |
 | `model ... not found` | `uv run python scripts/fetch_models.py` |
+| `camera stalled` or `camera stopped delivering frames` | check the USB connection and whether another app took the camera, then restart |
 | About 10 FPS | add light, or use `--camera-format mjpg` |
 | Dark patch right after startup | `--warmup-frames 30` |
 | Your silhouette forms in the background | `--dropout-max-frames 900`, or use a clean plate |
@@ -138,15 +139,15 @@ Measured on an Intel i7-14650HX laptop, CPU only, at 1280x720, on 2026-11-24. Th
 
 | Effect | Effect stage | Pipeline p50 | Pipeline p95 |
 |---|---|---|---|
-| none | 0 ms | 15.0 ms | 16.3 ms |
-| `glitch` | 4.9 ms | 20.3 ms | 21.8 ms |
-| `disintegrate` | 6.9 ms | 22.3 ms | 24.8 ms |
-| `echo` | 6.9 ms | 22.3 ms | 23.7 ms |
-| `pixel-dissolve` | 9.5 ms | 25.4 ms | 26.7 ms |
-| `ink-bleed` | 9.7 ms | 25.3 ms | 26.9 ms |
-| `refraction` | 11.4 ms | 27.2 ms | 28.7 ms |
+| none | 0 ms | 17.2 ms | 18.6 ms |
+| `glitch` | 5.0 ms | 22.2 ms | 23.9 ms |
+| `disintegrate` | 8.3 ms | 25.5 ms | 27.7 ms |
+| `echo` | 7.3 ms | 24.1 ms | 26.0 ms |
+| `pixel-dissolve` | 11.7 ms | 28.7 ms | 30.9 ms |
+| `ink-bleed` | 11.3 ms | 28.6 ms | 30.7 ms |
+| `refraction` | 13.3 ms | 30.4 ms | 32.2 ms |
 
-A vanish effect with echo and glitch all on, with the overlay drawn, takes about 40 ms (p95 43 ms), which is roughly 24 FPS. `--mask-refine` adds about 4 ms. These numbers exclude the camera, USB, driver and display, and they have not been measured on a live camera.
+`refraction` with echo and glitch all on, with the overlay drawn, takes about 44 ms (p95 47 ms), which is roughly 23 FPS. `--mask-refine` adds about 2 ms. These numbers exclude the camera, USB, driver and display, and they have not been measured on a live camera.
 
 ## How it works
 
@@ -162,7 +163,9 @@ To add an effect, create a module in `src/webcam_fx/effects/` that calls `regist
 
 - Your shadow and reflections stay visible after you vanish.
 - Mask quality is limited by the segmentation model, especially on hair and fast motion.
-- If the mask misses you for more than 300 frames (10 s at 30 FPS), continuous learning can absorb you into the background.
+- If the mask loses you completely for more than 300 frames (10 s at 30 FPS), continuous learning can absorb you into the background. It can happen sooner for a part of you the mask loses while it still sees the rest, or where you look like the room around you.
+- After you step out, an area never seen before is learned at once if it resembles the room around it. Otherwise it can take up to 300 frames.
+- While hidden, you stay hidden through a mask loss as long as the image shows you where the mask last had you. If you move during the loss, you can show after about half a second.
 - MediaPipe's Python package runs on the CPU on Windows.
 
 ## Development

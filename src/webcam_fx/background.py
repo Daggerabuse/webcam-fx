@@ -159,14 +159,7 @@ class BackgroundModel:
 
         # Grow the person region by a margin before deciding what is safe to learn from.
         small = cv2.resize(mask, (w // _SMALL, h // _SMALL), interpolation=cv2.INTER_LINEAR)
-        if self._held is None:
-            self._held = small.astype(np.float32)
-        else:
-            np.maximum(small, self._held * self._decay, out=self._held)
-        held = self._held
-        lh, lw = small.shape
-        still = self._still_there(frame[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL], small)
-        held[still] = 1.0
+        held, still = self._hold_person(frame, small)
         grown = cv2.dilate(held, _disc(self._config.margin_px))
         # Threshold after a bilinear upsample: a nearest one left 4 px stair steps in the
         # boundary of what was learned when, visible as a stepped outline when hidden.
@@ -190,6 +183,27 @@ class BackgroundModel:
         cv2.accumulateWeighted(frame, self._bg, self._config.alpha, mask=seen_before)
         cv2.bitwise_or(self._known, safe, dst=self._known)
         self._learned = safe
+
+    def _hold_person(
+        self, frame: Image, small: MatLike
+    ) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.bool_]]:
+        """Peak-hold the 1/4-scale mask and keep pixels the image says are still covered."""
+        if self._held is None:
+            self._held = small.astype(np.float32)
+        else:
+            np.maximum(small, self._held * self._decay, out=self._held)
+        lh, lw = small.shape
+        still = self._still_there(frame[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL], small)
+        self._held[still] = 1.0
+        return self._held, still
+
+    def hide_mask(self, mask: Mask) -> Mask:
+        """The mask plus what the dropout hold still counts as person, for hiding them."""
+        if self._held is None:
+            return mask
+        h, w = mask.shape
+        held = cv2.resize(self._held, (w, h), interpolation=cv2.INTER_LINEAR)
+        return cast(Mask, np.maximum(mask, held))
 
     def _step_plate(self, frame: Image, mask: Mask, now: float) -> None:
         """Advance a clean-plate capture by one frame."""
@@ -253,6 +267,7 @@ class BackgroundModel:
         h, w = mask.shape
         small = cv2.resize(mask, (w // _SMALL, h // _SMALL), interpolation=cv2.INTER_LINEAR)
         self._person = bool(np.any(small >= 0.5))
+        self._hold_person(frame, small)
         lh, lw = small.shape
         step = (slice(0, lh * _SMALL, _SMALL), slice(0, lw * _SMALL, _SMALL))
         far = cv2.dilate(small, _disc(self._config.margin_px)) < self._config.safe_threshold
@@ -269,7 +284,9 @@ class BackgroundModel:
 
         A known pixel is still covered while it differs from the stored room. A never-seen
         pixel has no room to compare with, so it is covered while it looks as it did when
-        the mask last covered it. Protection ends after dropout_max_frames either way.
+        the mask last covered it. If the whole mask is gone, a changed pixel may just be the
+        person moving, so it is released early only if it matches the known room around it.
+        Protection ends after dropout_max_frames either way.
         """
         assert self._known is not None and self._bg is not None
         cfg = self._config
@@ -301,7 +318,16 @@ class BackgroundModel:
         now = np.asarray(live, np.float32)
         differs = np.abs(now - stored).max(axis=2) > cfg.dropout_diff
         unchanged = np.abs(now - self._last_covered).max(axis=2) <= cfg.dropout_diff
-        still = lost & ((known & differs) | (~known & unchanged))
+        unseen = unchanged
+        if not covered.any():
+            if known.any():
+                if self._fill is None:
+                    self._fill = self._compute_fill(cast(Image, cv2.convertScaleAbs(self._bg)))
+                fill = self._fill[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL] * self._gain
+                unseen = unchanged | (np.abs(now - fill).max(axis=2) > cfg.dropout_diff)
+            else:
+                unseen = np.ones(mask.shape, np.bool_)  # nothing known to compare with
+        still = lost & ((known & differs) | (~known & unseen))
         self._protected = float(np.count_nonzero(still)) / still.size
         return still
 

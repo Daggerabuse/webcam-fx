@@ -18,6 +18,7 @@ from webcam_fx.types import FrameContext, Image, Mask
 _LOW = 4  # the displacement field is computed at 1/4 resolution
 _TAU = 2 * np.pi
 _MOTION_DECAY = 0.86  # per frame: how long a moved edge keeps rippling
+_ROI_MIN = 0.01  # real masks are slightly above 0 everywhere; a ripple this weak is invisible
 _Field = npt.NDArray[np.float32]
 
 
@@ -67,7 +68,8 @@ class Refraction(RevealEffect):
         self._last, self._motion = cast(Mask, small), motion
 
         cover = cv2.resize(hide, (lw, lh), interpolation=cv2.INTER_AREA)
-        columns, rows = np.flatnonzero(cover.max(axis=0) > 0), np.flatnonzero(cover.max(axis=1) > 0)
+        columns = np.flatnonzero(cover.max(axis=0) > _ROI_MIN)
+        rows = np.flatnonzero(cover.max(axis=1) > _ROI_MIN)
         if not columns.size:
             self._roi = None
             return

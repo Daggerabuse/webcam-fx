@@ -1,13 +1,17 @@
 """Turns noisy per-frame hand gestures into clean one-shot action events."""
 
+from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from statistics import median
 
 import numpy as np
 import numpy.typing as npt
 
 from webcam_fx.config import GestureConfig
 from webcam_fx.types import Hand
+
+_FRAME_GAPS = 2.5  # a hold survives this many typical frame intervals without a result
 
 
 def _ramp(value: float, low: float, high: float) -> float:
@@ -82,15 +86,23 @@ class GestureDebouncer:
     def __init__(self, config: GestureConfig) -> None:
         self._config = config
         self._tracks = {name: _Track() for name in config.actions}
+        self._last_t: float | None = None
+        self._intervals: deque[float] = deque(maxlen=9)
 
     def update(self, hands: Sequence[Hand], t: float) -> list[str]:
         cfg = self._config
+        if self._last_t is not None and t > self._last_t:
+            self._intervals.append(t - self._last_t)
+        self._last_t = t
+        # The median follows a slow camera but ignores a single stall.
+        typical = median(self._intervals) if self._intervals else 0.0
+        release_s = max(cfg.release_s, _FRAME_GAPS * typical)
         seen = {h.gesture for h in hands if h.score >= cfg.min_score}
         fired: list[str] = []
         for name, action in cfg.actions.items():
             tr = self._tracks[name]
             # Checked before presence so a long gap between frames also counts as a release.
-            if tr.hold_start is not None and t - tr.last_seen >= cfg.release_s:
+            if tr.hold_start is not None and t - tr.last_seen >= release_s:
                 tr.hold_start = None
             if name not in seen:
                 continue

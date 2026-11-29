@@ -1,5 +1,6 @@
 """MediaPipe wrappers: person mask and hands for one frame."""
 
+import sys
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Protocol, cast
@@ -70,7 +71,7 @@ class Perception:
         self._ts_ms = -1
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._job: Future[tuple[list[Hand], float]] | None = None
-        self._hands: list[Hand] = []
+        self._gesture_failed = False  # reported once until recognition works again
 
     def __call__(self, frame: Frame, timer: StageTimer) -> tuple[Mask, list[Hand]]:
         h, w = frame.image.shape[:2]
@@ -83,12 +84,19 @@ class Perception:
         self._ts_ms = max(self._ts_ms + 1, int(frame.t_captured * 1000))
 
         # Gesture recognition takes 15-23 ms, most of a 33 ms frame, so it runs on a
-        # worker and the frame uses the newest finished result (one frame stale at
-        # worst, which the 300 ms gesture hold absorbs). A frame that arrives while
-        # the worker is busy is simply not submitted.
+        # worker. Each finished result is reported exactly once: repeating it while the
+        # worker is busy would count one detection as a held gesture. A frame that arrives
+        # while the worker is busy is simply not submitted.
+        hands: list[Hand] = []
         if self._job is not None and self._job.done():
-            self._hands, seconds = self._job.result()
-            timer.add("gesture_async", seconds)
+            try:
+                hands, seconds = self._job.result()
+                timer.add("gesture_async", seconds)
+                self._gesture_failed = False
+            except Exception as e:  # gestures pause; the video must keep running
+                if not self._gesture_failed:
+                    print(f"gesture recognition failed: {e}", file=sys.stderr)
+                self._gesture_failed = True
             self._job = None
         if self._job is None:
             self._job = self._pool.submit(self._recognize, mp_image, self._ts_ms)
@@ -105,7 +113,7 @@ class Perception:
                 cv2.addWeighted(new, a, self._mask, 1 - a, 0, dst=self._mask)
             mask = cv2.resize(self._mask, (w, h), interpolation=cv2.INTER_LINEAR)
 
-        return mask.astype(np.float32, copy=False), self._hands
+        return mask.astype(np.float32, copy=False), hands
 
     def _recognize(self, mp_image: Any, ts_ms: int) -> tuple[list[Hand], float]:
         t0 = time.perf_counter()
