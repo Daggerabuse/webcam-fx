@@ -10,9 +10,10 @@ from pathlib import Path
 from webcam_fx.background import scaled_radius
 from webcam_fx.config import CaptureConfig, Config
 from webcam_fx.effects import EFFECTS
+from webcam_fx.models import fetch
 from webcam_fx.perception import Perceiver, Perception, SyntheticPerception
 from webcam_fx.pipeline import Pipeline, run
-from webcam_fx.sinks import NullSink, PreviewSink, Sink, VirtualCamSink
+from webcam_fx.sinks import NullSink, OutputWindowSink, PreviewSink, Sink, VirtualCamSink
 from webcam_fx.sources import (
     CameraSource,
     FrameSource,
@@ -210,6 +211,7 @@ def build_parser() -> argparse.ArgumentParser:
         "If MJPG is refused (auto or mjpg) the camera falls back to 640x480",
     )
     p.add_argument("--source", help="video file path, or 'synthetic'")
+    p.add_argument("--fetch-models", action="store_true", help="download the models, then exit")
     p.add_argument(
         "--bench",
         type=_bounded(int, 1, 10_000_000),
@@ -234,6 +236,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="experimental: motion-aware mask smoothing and image-guided edges",
     )
     p.add_argument("--vcam", action="store_true", help="also send to the OBS virtual camera")
+    p.add_argument(
+        "--output-window",
+        action="store_true",
+        help="also show a window with only the clean output, for OBS Window Capture",
+    )
     p.add_argument(
         "--vcam-overlay", action="store_true", help="show the stats overlay on the virtual camera"
     )
@@ -307,6 +314,12 @@ def _close_all(closers: Sequence[Callable[[], None]]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     p = build_parser()
     args = p.parse_args(argv)
+    if args.fetch_models:
+        try:
+            return 0 if fetch(Config().perception.models_dir) else 1
+        except Exception as e:  # network, proxy, certificate or disk
+            print(f"model download failed: {e}", file=sys.stderr)
+            return 1
     if scaled_radius(args.background__ring_px) >= scaled_radius(args.background__margin_px):
         # Both are used at 1/4 resolution, so e.g. 20 and 23 would give the same kernel.
         p.error("--ring-px must be smaller than --margin-px, also after dividing both by 4")
@@ -349,14 +362,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.effect:
             pipeline.demo(args.effect)
         if args.bench:
-            sinks = [NullSink()]
+            output = OutputWindowSink() if args.output_window else None
+            sinks = [NullSink(), *([output] if output else [])]
             stats = Stats(window=args.bench)
-            run(source, sinks, pipeline, stats, max_frames=args.bench, show_stats=False)
+            run(
+                source,
+                sinks,
+                pipeline,
+                stats,
+                max_frames=args.bench,
+                show_stats=False,
+                poll_key=output.poll_key if output else None,  # the window needs its events run
+            )
             print(stats.to_markdown())
             print(json.dumps(stats.summary()))
         else:
-            preview = PreviewSink()
-            sinks = [preview]
+            outputs = [OutputWindowSink()] if args.output_window else []
+            preview = PreviewSink(also_watch=tuple(o.title for o in outputs))
+            sinks = [*outputs, preview]
             if args.vcam:
                 try:
                     vcam = VirtualCamSink(width, height, args.fps)

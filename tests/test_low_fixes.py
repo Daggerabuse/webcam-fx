@@ -1,15 +1,15 @@
 """Regression tests for the low-severity review findings."""
 
 import hashlib
-import importlib.util
+from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import numpy as np
 import pytest
 
 import webcam_fx.__main__ as cli
+from webcam_fx import models
 from webcam_fx.__main__ import main
 from webcam_fx.config import Config
 from webcam_fx.perception import SyntheticPerception
@@ -122,15 +122,9 @@ def test_letter_keys_work_with_caps_lock() -> None:
     assert pipeline.view == "mask"
 
 
-def _fetcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes) -> ModuleType:
-    script = Path(__file__).resolve().parent.parent / "scripts" / "fetch_models.py"
-    spec = importlib.util.spec_from_file_location("fetch_models_under_test", script)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+def _fetcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes) -> Callable[[], bool]:
     digest = hashlib.sha256(data).hexdigest()
-    monkeypatch.setattr(module, "MODELS", {"m.task": ("https://example.invalid/m", digest)})
-    monkeypatch.setattr(module, "MODELS_DIR", tmp_path)
+    monkeypatch.setattr(models, "MODELS", {"m.task": ("https://example.invalid/m", digest)})
 
     class Response:
         def __enter__(self) -> "Response":
@@ -142,8 +136,8 @@ def _fetcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: bytes) -> Mo
         def read(self) -> bytes:
             return data
 
-    monkeypatch.setattr(module.urllib.request, "urlopen", lambda *a, **k: Response())
-    return module
+    monkeypatch.setattr(models.urllib.request, "urlopen", lambda *a, **k: Response())
+    return lambda: models.fetch(tmp_path)
 
 
 def _interrupt_writes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -159,10 +153,10 @@ def _interrupt_writes(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_interrupted_download_leaves_no_partial_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    module = _fetcher(tmp_path, monkeypatch, b"model bytes" * 100)
+    download = _fetcher(tmp_path, monkeypatch, b"model bytes" * 100)
     _interrupt_writes(monkeypatch)
     with pytest.raises(OSError):
-        module.main()
+        download()
     assert list(tmp_path.iterdir()) == []
 
 
@@ -170,10 +164,10 @@ def test_rerun_never_rewrites_a_verified_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     data = b"model bytes" * 100
-    module = _fetcher(tmp_path, monkeypatch, data)
+    download = _fetcher(tmp_path, monkeypatch, data)
     (tmp_path / "m.task").write_bytes(data)
     _interrupt_writes(monkeypatch)
-    assert module.main() == 0
+    assert download()
     assert (tmp_path / "m.task").read_bytes() == data
 
 

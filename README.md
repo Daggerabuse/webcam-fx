@@ -14,7 +14,38 @@ Inspired by VanishCam by Nicovic17; no code from it is used.
 - **Toggle effects:** an echo trail and a glitch can run on their own or on top of a vanish.
 - **Measured performance:** every frame is timed per stage, and `--bench` prints FPS and latency.
 
+## Download for Windows
+
+No Python needed. The virtual camera is not built in; see [Virtual camera from the Windows app](#virtual-camera-from-the-windows-app).
+
+1. From [Releases](https://github.com/Daggerabuse/webcam-fx/releases), download `webcam-fx-VERSION-windows-x64.zip` (about 125 MB; about 310 MB unpacked).
+2. Right-click the zip, choose **Extract All**, and keep the whole folder together. Do not run the app from inside the zip.
+3. Double-click `webcam-fx.exe`. The first run downloads the models (about 9 MB, needs internet) and checks their SHA-256. The window can take a few seconds to appear, so do not start it twice.
+4. Two windows open: `webcam-fx`, the preview with stats and debug views, and `webcam-fx output`, the clean picture for OBS. Step out of frame during the countdown, then see [Keys and gestures](#keys-and-gestures). Keys work in either window. `q`, `Esc` or the X button of either window quits.
+
+To choose the camera or vanish effect, double-click `webcam-fx settings.cmd`; the choice is remembered. For every other option, run `webcam-fx-cli.exe --help` from a terminal.
+
+**How it is built:** the zip is built from the tagged source by the public [release workflow](.github/workflows/release.yml) on GitHub Actions, not on anyone's own computer. Each release links its workflow run.
+
+**Check the download:** compare the output of `Get-FileHash webcam-fx-VERSION-windows-x64.zip` in PowerShell with the `.sha256` file next to the zip. This shows that the file arrived intact; it is not a code signature.
+
+**SmartScreen:** the exe is not code-signed, so Windows may show "Windows protected your PC". If you downloaded it from this repository's Releases page, choose **More info**, then **Run anyway**. Windows 11 with Smart App Control turned on may block it with no override; use the [source install](#install) there. Some antivirus tools also flag unsigned PyInstaller apps.
+
+**Files:** models, settings, the log (`webcam-fx.log`) and the stats log are in `%LOCALAPPDATA%\webcam-fx`. To uninstall, delete that folder and the unzipped one.
+
+### Virtual camera from the Windows app
+
+OBS can turn the `webcam-fx output` window into a camera:
+
+1. Install [OBS Studio](https://obsproject.com/) 26 or newer and start webcam-fx.
+2. In OBS, add a **Window Capture** source and pick the **`webcam-fx output`** window, not the `webcam-fx` preview. Fit it to the canvas.
+3. In OBS press **Start Virtual Camera**, then select **OBS Virtual Camera** in your call app.
+
+The output window gets what a virtual camera would: never the stats overlay, effect names or the `d` debug views, whatever you press. Don't minimise the webcam-fx output window while capturing: Window Capture usually shows nothing for a minimised window.
+
 ## Requirements
+
+For running from source:
 
 - Windows 10 or 11 for live camera use, because the camera is opened through DirectShow. The tests and synthetic mode also run on Ubuntu.
 - Python 3.13 and [uv](https://docs.astral.sh/uv/). uv can install the right Python for you.
@@ -90,6 +121,7 @@ Run `uv run webcam-fx --help` for the full list, including every tuning value an
 | Flag | Purpose |
 |---|---|
 | `--vcam` | also send to the virtual camera |
+| `--output-window` | also show `webcam-fx output`, a window with only the clean picture, for OBS Window Capture (on by default in the Windows app) |
 | `--vanish NAME` | vanish effect selected at start |
 | `--echo` | start with the echo trail on |
 | `--continuous` | skip the start-up clean plate and learn the background continuously |
@@ -126,7 +158,8 @@ OBS provides one virtual camera instance, so do not press **Start Virtual Camera
 | If you see | Try |
 |---|---|
 | `no virtual camera backend` | install OBS 26 or newer and close its own virtual camera |
-| `model ... not found` | `uv run python scripts/fetch_models.py` |
+| `model ... not found` | `uv run python scripts/fetch_models.py`, or `webcam-fx-cli.exe --fetch-models` |
+| The Windows app cannot download the models | check proxy and firewall, or put the files listed in [models.py](src/webcam_fx/models.py) in `%LOCALAPPDATA%\webcam-fx\models` |
 | `camera stalled` or `camera stopped delivering frames` | check the USB connection and whether another app took the camera, then restart |
 | About 10 FPS | add light, or use `--camera-format mjpg` |
 | Dark patch right after startup | `--warmup-frames 30` |
@@ -145,7 +178,7 @@ OBS provides one virtual camera instance, so do not press **Start Virtual Camera
 - Frames are processed locally, in memory. webcam-fx never saves frames, masks or recordings, and never sends them over the network.
 - With `--vcam`, the output video goes to the virtual camera on your computer. Any app you select that camera in receives it, and that app's own privacy terms apply.
 - The stats log (`webcam-fx-stats.jsonl` by default) holds numbers and short state labels, never image data. It is written only when you press `l`.
-- The only network access is `scripts/fetch_models.py`, which you run yourself to download the models.
+- The only network access webcam-fx makes on purpose is the model download: `scripts/fetch_models.py`, `--fetch-models`, or the Windows app on first run.
 
 ## Performance
 
@@ -190,6 +223,8 @@ At 30 FPS some frames would be late where p95 is above 33.3 ms: `ninja-smoke`, a
 
 The process ran on the CPU's performance cores. Run as a background process, Windows scheduled it on the efficiency cores, where every stage took about 1.4 times as long.
 
+`--output-window` adds about 0.8 ms per frame for the extra window at 1280x720 (mean `output` stage, `--bench 600 --output-window`, three runs each on 2026-11-29, in a session where the whole pipeline ran slower than in the tables above). Run-to-run differences in the pipeline were larger than that.
+
 ## How it works
 
 ```
@@ -220,10 +255,20 @@ uv run ruff format --check
 uv run mypy src
 ```
 
+To build the Windows app into `dist/webcam-fx` and smoke check it (the check downloads the models):
+
+```
+uv sync --no-dev --group build
+uv run --no-sync pyinstaller --noconfirm packaging/webcam-fx.spec
+powershell -ExecutionPolicy Bypass -File packaging/smoke.ps1 dist/webcam-fx
+```
+
+Pushing a `v*` tag that matches the project version runs the release workflow, which creates a draft release.
+
 ## How I built this
 
 Built with Claude Code as a coding assistant; I designed the features, tested everything live and made the decisions.
 
 ## License
 
-Code: MIT, see [LICENSE](LICENSE). The models are not included. `scripts/fetch_models.py` downloads them from Google's MediaPipe storage, and they are covered by [Google's terms for those models](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter). The optional virtual camera dependency `pyvirtualcam` is GPL-2.0, so a distribution that bundles it must follow GPL-2.0 terms.
+Code: MIT, see [LICENSE](LICENSE). The models are not included. `scripts/fetch_models.py` downloads them from Google's MediaPipe storage, and they are covered by [Google's terms for those models](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter). The optional virtual camera dependency `pyvirtualcam` is GPL-2.0, so a distribution that bundles it must follow GPL-2.0 terms. The Windows app does not include it. The app does include Python, MediaPipe, OpenCV (with FFmpeg, LGPL), NumPy and other third-party software under their own licences, collected in its `licenses` folder.

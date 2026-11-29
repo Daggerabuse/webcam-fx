@@ -1,0 +1,91 @@
+name: Release
+
+# A version tag builds the Windows app and attaches it to a draft release.
+# A manual run is a trial: it builds and uploads an artifact, and creates no release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run mypy src
+      - run: uv run pytest
+
+  build:
+    needs: check
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install the build environment (no dev tools, no pyvirtualcam)
+        run: uv sync --locked --no-dev --group build
+
+      - name: Check the tag against the project version
+        shell: pwsh
+        run: |
+          $version = uv version --short
+          "VERSION=$version" >> $env:GITHUB_ENV
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "tag $env:GITHUB_REF_NAME does not match version $version"
+          }
+
+      - run: uv run --no-sync pyinstaller --noconfirm packaging/webcam-fx.spec
+
+      - name: Smoke check the built app
+        shell: pwsh
+        run: ./packaging/smoke.ps1 dist/webcam-fx
+
+      - name: Zip and hash
+        shell: pwsh
+        run: |
+          $zip = "webcam-fx-$env:VERSION-windows-x64.zip"
+          Compress-Archive -Path dist/webcam-fx -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zip" | Out-File "$zip.sha256" -Encoding ascii
+          "{0}: {1:N0} MB, SHA-256 {2}" -f $zip, ((Get-Item $zip).Length / 1MB), $hash
+          $run = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
+          @"
+          Windows app: unzip the whole folder, then run ``webcam-fx.exe``. See the README.
+
+          Built from tag ``$env:GITHUB_REF_NAME`` by [this public workflow run]($run).
+
+          SHA-256 of ``$zip``: ``$hash``
+
+          VirusTotal: TODO add the link before publishing
+
+          The exe is not code-signed, so Windows SmartScreen will warn. The virtual camera is not included.
+          "@ | Out-File notes.md -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webcam-fx-windows
+          path: |
+            webcam-fx-*.zip
+            webcam-fx-*.zip.sha256
+
+      - name: Create the draft release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $zip = "webcam-fx-$env:VERSION-windows-x64.zip"
+          gh release create $env:GITHUB_REF_NAME $zip "$zip.sha256" --draft --verify-tag `
+            --title "webcam-fx $env:VERSION" --notes-file notes.md

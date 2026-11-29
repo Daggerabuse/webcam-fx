@@ -1,4 +1,4 @@
-"""Virtual camera sink, tested against a fake pyvirtualcam so no OBS device is touched."""
+"""Virtual camera and window sinks, with fakes: no OBS device or real window is touched."""
 
 import sys
 import types
@@ -6,10 +6,11 @@ import types
 import numpy as np
 import pytest
 
+from webcam_fx import sinks
 from webcam_fx.config import Config
 from webcam_fx.perception import SyntheticPerception
 from webcam_fx.pipeline import Pipeline, run
-from webcam_fx.sinks import NullSink, VirtualCamSink
+from webcam_fx.sinks import NullSink, OutputWindowSink, PreviewSink, VirtualCamSink
 from webcam_fx.sources import SyntheticSource
 from webcam_fx.stats import Stats
 
@@ -121,3 +122,54 @@ def test_overlay_is_drawn_on_a_preview_only_copy(monkeypatch: pytest.MonkeyPatch
         assert np.array_equal(seen, frame.image)  # never drawn on, even after the update
         assert np.array_equal(sent, frame.image)
         assert not np.array_equal(shown, frame.image)  # the preview does get the overlay
+
+
+def _record_windows(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[np.ndarray]]:
+    shown: dict[str, list[np.ndarray]] = {}
+    monkeypatch.setattr(
+        sinks.cv2, "imshow", lambda title, image: shown.setdefault(title, []).append(image.copy())
+    )
+    monkeypatch.setattr(sinks.cv2, "waitKey", lambda *a: -1)
+    monkeypatch.setattr(sinks.cv2, "getWindowProperty", lambda *a: 1.0)
+    return shown
+
+
+def test_output_window_never_gets_the_overlay_effect_names_or_debug_views(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    shown = _record_windows(monkeypatch)
+    n = 12
+    source = SyntheticSource(320, 180, n_frames=n)
+    reference = SyntheticSource(320, 180, n_frames=n)
+    clean = [reference.read() for _ in range(n)]
+    output = OutputWindowSink()
+    preview = PreviewSink(also_watch=(output.title,))
+    # d cycles to the mask and background views; s turns the overlay off and on again.
+    keys = iter([ord(k) for k in "d-d-s-s-d-e-"])
+    pipeline = Pipeline(Config(), SyntheticPerception(source))
+    run(source, [output, preview], pipeline, Stats(), poll_key=lambda: next(keys, -1))
+    assert len(shown[output.title]) == n
+    for frame, sent, previewed in zip(clean, shown[output.title], shown["webcam-fx"], strict=True):
+        assert frame is not None and np.array_equal(sent, frame.image)
+        assert not np.array_equal(previewed, frame.image)  # overlay or a debug view
+
+
+def test_closing_the_output_window_quits(monkeypatch: pytest.MonkeyPatch) -> None:
+    _record_windows(monkeypatch)
+    monkeypatch.setattr(
+        sinks.cv2, "getWindowProperty", lambda title, prop: 0.0 if "output" in title else 1.0
+    )
+    source = SyntheticSource(320, 180, n_frames=10)
+    output = OutputWindowSink()
+    preview = PreviewSink(also_watch=(output.title,))
+    counter = NullSink()
+    run(
+        source,
+        [output, preview, counter],
+        Pipeline(Config(), SyntheticPerception(source)),
+        Stats(),
+        poll_key=preview.poll_key,
+    )
+    assert counter.count == 1
+    monkeypatch.setattr(sinks.cv2, "pollKey", lambda: -1)
+    assert output.poll_key() == ord("q")  # the bench, which has no preview

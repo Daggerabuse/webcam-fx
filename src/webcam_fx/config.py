@@ -1,7 +1,17 @@
 """All tunable constants in one place. A TOML loader is V1; defaults are the MVP."""
 
+import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+
+
+def data_dir() -> Path:
+    """Where models and logs go: the repo from source, a per-user folder for the packaged app."""
+    if getattr(sys, "frozen", False):
+        local = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+        return Path(local) / "webcam-fx"
+    return Path(__file__).resolve().parents[2]
 
 
 @dataclass(frozen=True, slots=True)
@@ -18,12 +28,12 @@ class CaptureConfig:
 class StatsConfig:
     window: int = 120  # frames in the rolling window
     # Numbers only, appended by the "l" key. Git-ignored through *.jsonl.
-    log_path: Path = Path(__file__).resolve().parents[2] / "webcam-fx-stats.jsonl"
+    log_path: Path = data_dir() / "webcam-fx-stats.jsonl"
 
 
 @dataclass(frozen=True, slots=True)
 class PerceptionConfig:
-    models_dir: Path = Path(__file__).resolve().parents[2] / "models"
+    models_dir: Path = data_dir() / "models"
     infer_width: int = 640  # models run on a downscaled copy; both resize internally anyway
     mask_ema: float = 0.6  # weight of the newest mask; lower = smoother but laggier
     num_hands: int = 2

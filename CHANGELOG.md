@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here.
 
+## 0.3.0 - unreleased
+
+### Added
+
+- Windows app: a one-folder PyInstaller build that needs no Python, built by GitHub Actions from version tags and attached to a draft release with its SHA-256.
+- First-run model download with retry, a settings window for camera and vanish effect, and `--fetch-models`.
+- `--output-window`: a `webcam-fx output` window with only the clean picture, for OBS Window Capture. It never shows the overlay, effect names or debug views. On by default in the Windows app.
+
+### Changed
+
+- The Windows app has no built-in virtual camera, because `pyvirtualcam` is GPL-2.0; the README describes OBS Window Capture of the output window.
+
+### Fixed
+
+- The preview window's X button now quits instead of the window reopening. Closing the output window quits too.
+
 ## 0.2.0 - 2026-11-29
 
 ### Added

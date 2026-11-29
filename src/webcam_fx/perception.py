@@ -29,6 +29,9 @@ SEGMENTERS = {
 }
 
 
+_FETCH = "uv run python scripts/fetch_models.py"
+
+
 class Perception:
     def __init__(self, config: PerceptionConfig, gestures: GestureConfig | None = None) -> None:
         self._config = config
@@ -37,10 +40,9 @@ class Perception:
         segmenter = SEGMENTERS[config.segmenter]
         for name in (segmenter, "gesture_recognizer.task"):
             if not (config.models_dir / name).exists():
-                raise RuntimeError(
-                    f"model {name} not found in {config.models_dir}; "
-                    "run: uv run python scripts/fetch_models.py"
-                )
+                frozen = getattr(sys, "frozen", False)
+                fix = "webcam-fx-cli.exe --fetch-models" if frozen else _FETCH
+                raise RuntimeError(f"model {name} not found in {config.models_dir}; run: {fix}")
 
         def base(name: str) -> object:
             return mp.tasks.BaseOptions(model_asset_path=str(config.models_dir / name))

@@ -29,16 +29,27 @@ class NullSink:
         pass
 
 
+def _closed(title: str) -> bool:
+    try:
+        return bool(cv2.getWindowProperty(title, cv2.WND_PROP_VISIBLE) < 1)
+    except cv2.error:
+        return True
+
+
 class PreviewSink:
     overlay = True
 
-    def __init__(self, title: str = "webcam-fx") -> None:
+    def __init__(self, title: str = "webcam-fx", also_watch: tuple[str, ...] = ()) -> None:
         self._title = title
+        self._watch = (title, *also_watch)  # closing any of these windows quits
         self._key = -1
 
     def send(self, image: Image) -> None:
         cv2.imshow(self._title, image)
-        self._key = cv2.waitKey(1)
+        self._key = cv2.waitKey(1)  # also runs the other windows' events
+        # The X button: without this the next imshow would reopen the window.
+        if any(_closed(title) for title in self._watch):
+            self._key = ord("q")
 
     def poll_key(self) -> int:
         key, self._key = self._key, -1
@@ -49,6 +60,30 @@ class PreviewSink:
             cv2.destroyWindow(self._title)
         except cv2.error:
             pass  # no frame was ever shown, or the user already closed the window
+
+
+class OutputWindowSink:
+    """A window with only the clean output, for OBS Window Capture.
+
+    Gets what the virtual camera gets: no overlay, no effect names, no debug views.
+    Its events run in the preview's waitKey; poll_key is for runs without a preview.
+    """
+
+    overlay = False
+    title = "webcam-fx output"
+
+    def send(self, image: Image) -> None:
+        cv2.imshow(self.title, image)
+
+    def poll_key(self) -> int:
+        key = cv2.pollKey()
+        return ord("q") if _closed(self.title) else key & 0xFF if key != -1 else -1
+
+    def close(self) -> None:
+        try:
+            cv2.destroyWindow(self.title)
+        except cv2.error:
+            pass  # never shown, or already closed
 
 
 class VirtualCamSink:
@@ -65,7 +100,11 @@ class VirtualCamSink:
         try:
             import pyvirtualcam  # optional GPLv2 dependency: the "vcam" extra
         except ImportError as e:
-            raise RuntimeError("pyvirtualcam is not installed; run: uv sync --extra vcam") from e
+            if getattr(sys, "frozen", False):
+                why = "the Windows app has no built-in virtual camera; see the README"
+            else:
+                why = "pyvirtualcam is not installed; run: uv sync --extra vcam"
+            raise RuntimeError(why) from e
         try:
             self._cam = pyvirtualcam.Camera(width, height, fps, fmt=pyvirtualcam.PixelFormat.BGR)
         except RuntimeError as e:
