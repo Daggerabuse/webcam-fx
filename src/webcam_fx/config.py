@@ -28,6 +28,11 @@ class PerceptionConfig:
     mask_ema: float = 0.6  # weight of the newest mask; lower = smoother but laggier
     num_hands: int = 2
     segmenter: str = "general"  # general (256x256 input) | landscape (256x144 input)
+    # Optional mask cleanup (--mask-refine), replacing mask_ema when on.
+    mask_refine: bool = False
+    refine_radius_px: int = 6  # guided-filter radius at the inference size
+    refine_eps: float = 0.002  # lower follows image edges more closely
+    refine_static_weight: float = 0.25  # weight of the newest mask on pixels that do not move
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,6 +108,38 @@ class GlitchConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class RefractionConfig:
+    duration_s: float = 1.2  # fade between person and haze
+    amplitude_px: float = 1.2  # ripple size at 720p on a still person
+    edge_gain: float = 1.5  # extra ripple where the mask just moved
+    wavelength_px: float = 64.0  # at 720p
+    speed_hz: float = 0.9
+
+
+@dataclass(frozen=True, slots=True)
+class PixelDissolveConfig:
+    block_px: int = 22  # block size at 720p
+    duration_s: float = 1.5
+    flicker_hz: float = 15.0
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class InkBleedConfig:
+    duration_s: float = 1.8
+    softness: float = 0.1  # width of the wet front, as a share of the person's depth
+    roughness: float = 0.35  # how irregular the front is
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class EchoConfig:
+    copies: int = 5
+    interval_s: float = 0.12  # time between copies
+    opacity: float = 0.5  # of the newest copy; older ones fade to nothing
+
+
+@dataclass(frozen=True, slots=True)
 class Config:
     capture: CaptureConfig = field(default_factory=CaptureConfig)
     stats: StatsConfig = field(default_factory=StatsConfig)
@@ -111,3 +148,8 @@ class Config:
     gestures: GestureConfig = field(default_factory=GestureConfig)
     disintegrate: DisintegrateConfig = field(default_factory=DisintegrateConfig)
     glitch: GlitchConfig = field(default_factory=GlitchConfig)
+    refraction: RefractionConfig = field(default_factory=RefractionConfig)
+    pixel_dissolve: PixelDissolveConfig = field(default_factory=PixelDissolveConfig)
+    ink_bleed: InkBleedConfig = field(default_factory=InkBleedConfig)
+    echo: EchoConfig = field(default_factory=EchoConfig)
+    vanish: str = "disintegrate"  # the vanish effect selected at start

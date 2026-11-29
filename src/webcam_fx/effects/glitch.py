@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from webcam_fx.config import GlitchConfig
+from webcam_fx.effects.registry import register
 from webcam_fx.types import FrameContext, Image
 
 
@@ -57,3 +58,6 @@ class Glitch:
         # Show the glitched image where the person is and where displaced bands land.
         weight = np.maximum(ctx.mask, moved_mask)
         return cast(Image, cv2.blendLinear(glitched, ctx.frame, weight, 1 - weight))
+
+
+register("glitch", "toggle", lambda config: Glitch(config.glitch))

@@ -2,7 +2,7 @@
 
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import cv2
 import mediapipe as mp
@@ -10,9 +10,10 @@ import numpy as np
 
 from webcam_fx.config import GestureConfig, PerceptionConfig
 from webcam_fx.gestures import merge_hands, mirror_hand, with_v_fallback
+from webcam_fx.mask_refine import MaskRefiner
 from webcam_fx.sources import SyntheticSource
 from webcam_fx.stats import StageTimer
-from webcam_fx.types import Frame, Hand, Mask
+from webcam_fx.types import Frame, Hand, Image, Mask
 
 
 class Perceiver(Protocol):
@@ -65,6 +66,7 @@ class Perception:
         # A separate instance: VIDEO mode tracks hands, so it must see one consistent view.
         self._mirrored = recognizer() if self._gestures.mirror else None
         self._mask: Mask | None = None
+        self._refiner = MaskRefiner(config) if config.mask_refine else None
         self._ts_ms = -1
         self._pool = ThreadPoolExecutor(max_workers=1)
         self._job: Future[tuple[list[Hand], float]] | None = None
@@ -95,7 +97,9 @@ class Perception:
             result = self._segmenter.segment_for_video(mp_image, self._ts_ms)
             new = result.confidence_masks[0].numpy_view().reshape(small.shape[:2])
             a = self._config.mask_ema
-            if self._mask is None:
+            if self._refiner is not None:
+                self._mask = self._refiner(new, cast(Image, small))
+            elif self._mask is None:
                 self._mask = new.copy()
             else:
                 cv2.addWeighted(new, a, self._mask, 1 - a, 0, dst=self._mask)

@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from webcam_fx.config import CaptureConfig, Config
+from webcam_fx.effects import EFFECTS
 from webcam_fx.perception import Perceiver, Perception, SyntheticPerception
 from webcam_fx.pipeline import Pipeline, run
 from webcam_fx.sinks import NullSink, PreviewSink, Sink, VirtualCamSink
@@ -82,6 +83,26 @@ _TUNING: tuple[tuple[str, str, str, type, float, float, str], ...] = (
         300,
         "clear frames first",
     ),
+    ("--refine-radius-px", "perception", "refine_radius_px", int, 1, 32, "mask-refine radius"),
+    ("--refine-eps", "perception", "refine_eps", float, 1e-5, 1, "lower hugs image edges more"),
+    (
+        "--refine-static-weight",
+        "perception",
+        "refine_static_weight",
+        float,
+        0.01,
+        1,
+        "newest mask's weight on still pixels",
+    ),
+    ("--refraction-amp-px", "refraction", "amplitude_px", float, 0, 40, "ripple size at 720p"),
+    ("--refraction-edge-gain", "refraction", "edge_gain", float, 0, 20, "extra ripple on motion"),
+    ("--pixel-block-px", "pixel_dissolve", "block_px", int, 2, 128, "block size at 720p"),
+    ("--pixel-duration-s", "pixel_dissolve", "duration_s", float, 0.1, 10, "dissolve time"),
+    ("--ink-duration-s", "ink_bleed", "duration_s", float, 0.1, 10, "bleed time"),
+    ("--ink-roughness", "ink_bleed", "roughness", float, 0, 1, "how irregular the front is"),
+    ("--echo-copies", "echo", "copies", int, 1, 12, "copies in the trail"),
+    ("--echo-interval-s", "echo", "interval_s", float, 0.02, 2, "time between copies"),
+    ("--echo-opacity", "echo", "opacity", float, 0.01, 1, "opacity of the newest copy"),
 )
 
 
@@ -112,9 +133,11 @@ def tuned_config(config: Config, args: argparse.Namespace) -> Config:
         changes.setdefault(section, {})[name] = getattr(args, f"{section}__{name}")
     changes["background"]["dropout_mode"] = args.dropout_mode
     changes["perception"]["segmenter"] = args.segmenter
+    changes["perception"]["mask_refine"] = args.mask_refine
     changes["gestures"]["v_fallback"] = args.gesture_v_fallback
     changes["gestures"]["mirror"] = args.gesture_mirror
-    return replace(config, **{k: replace(getattr(config, k), **v) for k, v in changes.items()})
+    sections = {k: replace(getattr(config, k), **v) for k, v in changes.items()}
+    return replace(config, vanish=args.vanish, **sections)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -136,8 +159,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--bench", type=int, metavar="N", help="headless run of N frames")
     p.add_argument(
         "--effect",
-        choices=["disintegrate", "glitch"],
+        choices=list(EFFECTS),
         help="keep this effect running from the first frame (for benchmarks and demos)",
+    )
+    p.add_argument(
+        "--vanish",
+        choices=[n for n, s in EFFECTS.items() if s.kind == "vanish"],
+        default=defaults.vanish,
+        help="vanish effect selected at start; the e key cycles them (default: %(default)s)",
+    )
+    p.add_argument("--echo", action="store_true", help="start with the echo trail on (key 3)")
+    p.add_argument(
+        "--mask-refine",
+        action="store_true",
+        help="experimental: motion-aware mask smoothing and image-guided edges",
     )
     p.add_argument("--vcam", action="store_true", help="also send to the OBS virtual camera")
     p.add_argument(
@@ -226,12 +261,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         pipeline = Pipeline(config, perceiver)
         if args.clean_plate:
             pipeline.handle_key(ord("c"))
-        if args.effect == "disintegrate":
-            # Both are sent every frame and ignored unless applicable: an endless
-            # dissolve/restore cycle, so the effect is animating for the whole run.
-            pipeline.auto_actions = ["disintegrate", "restore"]
-        elif args.effect == "glitch":
-            pipeline.handle_key(ord("2"))
+        if args.echo:
+            pipeline.handle_key(ord("3"))
+        if args.effect:
+            pipeline.demo(args.effect)
         if args.bench:
             sinks = [NullSink()]
             stats = Stats(window=args.bench)

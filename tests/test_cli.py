@@ -6,6 +6,7 @@ import pytest
 
 from webcam_fx.__main__ import _TUNING, build_parser, main, tuned_config
 from webcam_fx.config import Config, StatsConfig
+from webcam_fx.effects import EFFECTS
 from webcam_fx.perception import SyntheticPerception
 from webcam_fx.pipeline import Pipeline, run
 from webcam_fx.sinks import NullSink
@@ -68,12 +69,30 @@ def test_flags_reach_the_config() -> None:
         ["--stats-log", "stats.txt"],
         ["--plate-capture-s", "5", "--plate-timeout-s", "2"],
         ["--segmenter", "other"],
+        ["--vanish", "glitch"],
+        ["--echo-copies", "0"],
+        ["--pixel-block-px", "1"],
     ],
 )
 def test_bad_values_are_rejected(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as e:
         main(argv)
     assert e.value.code == 2
+
+
+@pytest.mark.parametrize("name", list(EFFECTS))
+def test_every_effect_runs_from_the_command_line(name: str) -> None:
+    size = ["--width", "320", "--height", "180"]
+    assert main(["--source", "synthetic", "--bench", "8", *size, "--effect", name]) == 0
+
+
+def test_effect_flags_reach_the_config() -> None:
+    args = build_parser().parse_args(
+        ["--vanish", "ink-bleed", "--mask-refine", "--echo-copies", "3", "--pixel-block-px", "9"]
+    )
+    config = tuned_config(Config(), args)
+    assert config.vanish == "ink-bleed" and config.perception.mask_refine
+    assert config.echo.copies == 3 and config.pixel_dissolve.block_px == 9
 
 
 def _scalars(value: object) -> list[object]:

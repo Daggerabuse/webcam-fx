@@ -13,6 +13,7 @@ import numpy as np
 import numpy.typing as npt
 
 from webcam_fx.config import DisintegrateConfig
+from webcam_fx.effects.registry import register
 from webcam_fx.types import FrameContext, Image, Mask
 
 _LOW = 4  # weight fields are computed at 1/4 resolution
@@ -157,3 +158,6 @@ class Disintegrate:
             for dx in range(b):
                 sel = size > max(dx, dy)
                 out[y[sel] + dy, x[sel] + dx] = colour[sel]
+
+
+register("disintegrate", "vanish", lambda config: Disintegrate(config.disintegrate))
