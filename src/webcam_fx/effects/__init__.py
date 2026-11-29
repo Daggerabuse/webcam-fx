@@ -1,10 +1,13 @@
 """Pluggable effects. Importing a module below registers its effect; the order is cycle order."""
 
 from webcam_fx.effects import (
+    afterimage_dash,  # noqa: F401
     disintegrate,  # noqa: F401
     echo,  # noqa: F401
     glitch,  # noqa: F401
     ink_bleed,  # noqa: F401
+    lightning_strike,  # noqa: F401
+    ninja_smoke,  # noqa: F401
     pixel_dissolve,  # noqa: F401
     refraction,  # noqa: F401
 )

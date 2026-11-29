@@ -6,6 +6,7 @@ import pytest
 
 from webcam_fx.boxes import WEIGHT_MIN, fit, low_box
 from webcam_fx.config import Config
+from webcam_fx.effects import EFFECTS
 from webcam_fx.pipeline import Pipeline
 from webcam_fx.sources import SyntheticSource
 from webcam_fx.stats import StageTimer, Stats
@@ -54,7 +55,7 @@ class _Soft:
         pass
 
 
-@pytest.mark.parametrize("vanish", ["disintegrate", "ink-bleed", "pixel-dissolve", "refraction"])
+@pytest.mark.parametrize("vanish", [n for n, s in EFFECTS.items() if s.kind == "vanish"])
 def test_effects_never_draw_on_the_camera_frame(vanish: str) -> None:
     source = SyntheticSource(320, 180)
     pipeline = Pipeline(Config(), _Soft(source))  # type: ignore[arg-type]

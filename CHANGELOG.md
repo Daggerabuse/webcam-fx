@@ -2,10 +2,13 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased
+## Unreleased v0.2
 
 ### Added
 
+- `lightning-strike`, `afterimage-dash` and `ninja-smoke` vanish effects with matching reverses, drawn procedurally with no image or sound assets.
+- An overlay step for vanish effects, so they can draw outside the box around the person.
+- Flash limits: one flash per animation, at most three in any second, and a cap on how much a flash brightens the picture.
 - Effect registry: an effect is one module that calls `register()`.
 - `e` key to cycle vanish effects, and `--vanish` to choose one at start. The current effect name appears only in the local preview.
 - Three vanish effects with matching reverses: `refraction` (heat-haze cloak), `pixel-dissolve` (coarse flickering blocks) and `ink-bleed` (watercolour from the edges inward).

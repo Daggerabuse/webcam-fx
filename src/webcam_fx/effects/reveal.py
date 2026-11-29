@@ -24,6 +24,25 @@ def hide_low(mask: Mask) -> Mask:
     return cast(Mask, np.clip(soft * 3, 0, 1))
 
 
+def person_box(mask: Mask) -> Box:
+    """Where the person is, to anchor decorations; a central box when nobody is seen."""
+    found = low_box(mask, threshold=0.5, pad=0)
+    if found is not None:
+        return found
+    h, w = mask.shape
+    return h // 4, h, w * 3 // 8, w * 5 // 8
+
+
+def ramp(value: float, start: float, end: float) -> float:
+    """0 up to start, 1 from end, linear between."""
+    return min(max((value - start) / (end - start), 0.0), 1.0)
+
+
+def writable(ctx: FrameContext, out: Image) -> Image:
+    """out, or a copy when drawing on it would change a frame this effect does not own."""
+    return out.copy() if out is ctx.frame and not ctx.owned else out
+
+
 def hide_weight(mask: Mask) -> Mask:
     """Full-resolution 0..1 region to hide: the mask, a ~12 px halo and a soft edge."""
     h, w = mask.shape
@@ -40,6 +59,7 @@ class RevealEffect:
         self._duration = duration_s
         self.state = "idle"  # idle | dissolving | hidden | restoring
         self._progress = 0.0
+        self._anchor: Box = (0, 1, 0, 1)  # the person's box when the animation started
 
     @property
     def active(self) -> bool:
@@ -47,9 +67,11 @@ class RevealEffect:
 
     def trigger(self, action: str, ctx: FrameContext) -> None:
         if action == "disintegrate" and self.state == "idle":
+            self._anchor = person_box(ctx.mask)
             self._plan(ctx)
             self.state, self._progress = "dissolving", 0.0
         elif action == "restore" and self.state == "hidden":
+            self._anchor = person_box(ctx.mask)
             self._plan(ctx)
             self.state, self._progress = "restoring", 1.0
 
@@ -83,6 +105,7 @@ class RevealEffect:
             backdrop = self._backdrop(ctx, hide, box)
             blended = cast(Image, cv2.blendLinear(backdrop, person, to_bg, 1 - to_bg))
             out = self._finish(paste(ctx.frame, box, blended), progress)
+        out = self._overlay(ctx, out, progress)
         if isinstance(visible, np.ndarray) and visible.dtype == np.uint8:
             # 0/1 per pixel: the mask where visible, else 0, the same as multiplying.
             ctx.mask = cast(Mask, cv2.copyTo(ctx.mask, visible, np.zeros_like(ctx.mask)))
@@ -123,5 +146,13 @@ class RevealEffect:
         """Last step on the composite; out is a fresh image this effect may overwrite.
 
         Not called when nothing needs hiding.
+        """
+        return out
+
+    def _overlay(self, ctx: FrameContext, out: Image, progress: float) -> Image:
+        """Decorations anywhere in the frame, called every frame, with or without a person.
+
+        ctx.mask still holds the whole person. Draw only on writable(ctx, out), and leave
+        out unchanged at progress 0 and 1.
         """
         return out

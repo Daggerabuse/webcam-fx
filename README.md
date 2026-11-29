@@ -8,7 +8,7 @@ Inspired by VanishCam by Nicovic17; no code from it is used.
 
 ## What it does
 
-- **Vanish effects:** four ways to disappear, each with a matching reverse when you return.
+- **Vanish effects:** seven ways to disappear, each with a matching reverse when you return.
 - **Learned background:** by default the empty room is captured once as a clean plate; continuous learning, which learns it while you move, is the alternative.
 - **Gesture control:** gestures are debounced, so ordinary hand movement should not trigger them.
 - **Toggle effects:** an echo trail and a glitch can run on their own or on top of a vanish.
@@ -64,14 +64,19 @@ The preview window must have focus for keys to work. Letter keys also work with 
 
 | Name | Type | What it looks like |
 |---|---|---|
+| `afterimage-dash` | vanish | a flash, speed lines and fading copies of you, as if you teleported |
 | `disintegrate` | vanish | you break into drifting particles |
 | `ink-bleed` | vanish | you dissolve from the edges inward, like watercolour |
+| `lightning-strike` | vanish | the room darkens, a bolt strikes, and when the light returns you are gone |
+| `ninja-smoke` | vanish | a burst of white smoke covers you and clears to a paper talisman that fades |
 | `pixel-dissolve` | vanish | you turn into coarse blocks that flicker out |
 | `refraction` | vanish | you fade out and the room behind you ripples like heat haze, so movement shows faint edges |
 | `echo` | toggle | fading copies of you follow your movement |
 | `glitch` | toggle | colour split and displaced bands on you |
 
 The current effect name appears only in the local preview overlay, never on the virtual camera.
+
+**Flashing light:** `lightning-strike` and `afterimage-dash` flash once per vanish or return. No more than three flashes start in any one second, and a flash raises the average brightness of the picture by at most 40 of 255 levels. If you or your viewers are sensitive to flashing light, use another effect.
 
 ## Useful options
 
@@ -161,6 +166,17 @@ Other effects and the heavier stacks have not been measured live yet. The live e
 | `refraction` | 8.8 ms | 23.9 ms | 25.5 ms |
 
 `refraction` with echo and glitch all on, with the overlay drawn, takes about 31 ms (p95 34 ms), which is roughly 32 FPS. With `pixel-dissolve` it takes about 33 ms. `--mask-refine` adds about 2 ms. These numbers exclude the camera, USB, driver and display, and they have not been measured on a live camera.
+
+**Generated scene, v0.2 effects**, on the same laptop at 1280x720 on 2026-11-29 with other apps closed: `--bench 600 --vanish NAME --effect NAME`, the effect dissolving and restoring the whole time, and the median of three runs. No camera, overlay or virtual camera, so these are not live measurements. `none` was 14.5 ms when the table above was measured, so compare rows within this table only.
+
+| Effect | Effect stage (mean) | Pipeline p50 / p95 | With `--echo` p50 / p95 |
+|---|---|---|---|
+| none | 0 ms | 16.9 / 22.8 ms | 19.6 / 24.4 ms |
+| `lightning-strike` | 7.0 ms | 24.1 / 31.5 ms | 26.5 / 33.8 ms |
+| `afterimage-dash` | 7.3 ms | 24.5 / 29.8 ms | 26.3 / 34.6 ms |
+| `ninja-smoke` | 8.1 ms | 26.1 / 33.9 ms | 28.2 / 37.5 ms |
+
+The p95 of `ninja-smoke`, and of all three with `--echo`, is above the 33.3 ms frame budget, so some frames would be late at 30 FPS.
 
 The process ran on the CPU's performance cores. Run as a background process, Windows scheduled it on the efficiency cores, where every stage took about 1.4 times as long.
 

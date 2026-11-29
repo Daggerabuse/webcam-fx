@@ -133,6 +133,24 @@ class InkBleedConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class LightningStrikeConfig:
+    duration_s: float = 1.6
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class AfterimageDashConfig:
+    duration_s: float = 1.5
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class NinjaSmokeConfig:
+    duration_s: float = 2.4  # includes the talisman left behind
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class EchoConfig:
     copies: int = 5
     interval_s: float = 0.12  # time between copies
@@ -151,5 +169,8 @@ class Config:
     refraction: RefractionConfig = field(default_factory=RefractionConfig)
     pixel_dissolve: PixelDissolveConfig = field(default_factory=PixelDissolveConfig)
     ink_bleed: InkBleedConfig = field(default_factory=InkBleedConfig)
+    lightning_strike: LightningStrikeConfig = field(default_factory=LightningStrikeConfig)
+    afterimage_dash: AfterimageDashConfig = field(default_factory=AfterimageDashConfig)
+    ninja_smoke: NinjaSmokeConfig = field(default_factory=NinjaSmokeConfig)
     echo: EchoConfig = field(default_factory=EchoConfig)
     vanish: str = "disintegrate"  # the vanish effect selected at start

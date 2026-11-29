@@ -62,7 +62,15 @@ def _person_like(image: Image, mask: np.ndarray) -> float:
 
 def test_registry_lists_every_effect_in_cycle_order() -> None:
     vanish = [n for n, s in EFFECTS.items() if s.kind == "vanish"]
-    assert vanish == ["disintegrate", "ink-bleed", "pixel-dissolve", "refraction"]
+    assert vanish == [
+        "afterimage-dash",
+        "disintegrate",
+        "ink-bleed",
+        "lightning-strike",
+        "ninja-smoke",
+        "pixel-dissolve",
+        "refraction",
+    ]
     assert [n for n, s in EFFECTS.items() if s.kind == "toggle"] == ["echo", "glitch"]
 
 
@@ -251,7 +259,13 @@ def test_cycle_key_selects_the_next_effect_and_wraps() -> None:
         pipeline.process(frame, StageTimer())
         seen.append(pipeline.metrics()["vanish_effect"])
         assert i < 4
-    assert seen == ["disintegrate", "ink-bleed", "pixel-dissolve", "refraction", "disintegrate"]
+    assert seen == [
+        "disintegrate",
+        "ink-bleed",
+        "lightning-strike",
+        "ninja-smoke",
+        "pixel-dissolve",
+    ]
 
 
 def test_cycling_waits_until_the_running_effect_is_idle() -> None:
