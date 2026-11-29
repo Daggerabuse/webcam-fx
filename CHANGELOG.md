@@ -2,7 +2,7 @@
 
 All notable changes to this project are documented here.
 
-## Unreleased v0.2
+## 0.2.0 - 2026-11-29
 
 ### Added
 
@@ -11,6 +11,21 @@ All notable changes to this project are documented here.
 - `paper-cranes` and `shadow-sink` vanish effects, also procedural, whose reverses replay the vanish exactly.
 - An overlay step for vanish effects, so they can draw outside the box around the person.
 - Flash limits: one flash per animation, at most three in any second, and a cap on how much a flash brightens the picture.
+
+### Changed
+
+- The `e` key and `--vanish` now cover twelve vanish effects; the new ones sit among the four from 0.1.0 in alphabetical order.
+
+## 0.1.0 - 2026-11-29
+
+### Added
+
+- MVP: threaded camera capture, MediaPipe person segmentation and gesture recognition.
+- Online background model that needs no clean plate.
+- Debounced gestures: peace sign, thumbs up and fist.
+- `disintegrate` and `glitch` effects.
+- OBS virtual camera output with a preview-only fallback.
+- Per-stage timing, overlay and `--bench`.
 - Effect registry: an effect is one module that calls `register()`.
 - `e` key to cycle vanish effects, and `--vanish` to choose one at start. The current effect name appears only in the local preview.
 - Three vanish effects with matching reverses: `refraction` (heat-haze cloak), `pixel-dissolve` (coarse flickering blocks) and `ink-bleed` (watercolour from the edges inward).
@@ -79,14 +94,3 @@ All notable changes to this project are documented here.
 - On the generated scene, the heaviest stack (a vanish effect, echo, glitch and the overlay) drops from about 43 ms to 31–33 ms at 720p. With real segmenter masks the boxes are larger and the gain is smaller.
 - Re-rendered frames differ from the previous code by at most two 8-bit levels: two only in a few `refraction` pixels, whose warp amplifies a one-level difference, and one elsewhere.
 - `effect_box` in the stats log: the part of the frame the vanish effect worked on.
-
-## 0.1.0 - 2026-11-13
-
-### Added
-
-- MVP: threaded camera capture, MediaPipe person segmentation and gesture recognition.
-- Online background model that needs no clean plate.
-- Debounced gestures: peace sign, thumbs up and fist.
-- `disintegrate` and `glitch` effects.
-- OBS virtual camera output with a preview-only fallback.
-- Per-stage timing, overlay and `--bench`.

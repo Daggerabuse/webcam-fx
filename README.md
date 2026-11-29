@@ -2,13 +2,13 @@
 
 [![CI](https://github.com/Daggerabuse/webcam-fx/actions/workflows/ci.yml/badge.svg)](https://github.com/Daggerabuse/webcam-fx/actions/workflows/ci.yml)
 
-Real-time, gesture-driven webcam effects. Make a peace sign and you vanish from your own video, leaving the room behind you. Give a thumbs up and you come back. It runs locally on the CPU and can feed Discord, Zoom, Teams or OBS through a virtual camera.
+Real-time, gesture-driven webcam effects. Make a peace sign and you vanish from your own video, leaving the room behind you. Give a thumbs up and you come back. There are twelve vanish effects, all drawn in code. It runs locally on the CPU and can feed Discord, Zoom, Teams or OBS through a virtual camera.
 
 Inspired by VanishCam by Nicovic17; no code from it is used.
 
 ## What it does
 
-- **Vanish effects:** twelve ways to disappear, each with a matching reverse when you return.
+- **Vanish effects:** twelve ways to disappear, each with a matching reverse when you return, from drifting particles and watercolour to lightning, paper cranes and a shadow pool. See [Effects](#effects).
 - **Learned background:** by default the empty room is captured once as a clean plate; continuous learning, which learns it while you move, is the alternative.
 - **Gesture control:** gestures are debounced, so ordinary hand movement should not trigger them.
 - **Toggle effects:** an echo trail and a glitch can run on their own or on top of a vanish.
@@ -40,7 +40,7 @@ uv run webcam-fx --vcam                   # also send to the virtual camera
 1. Step out of frame during the 3-second countdown at start-up, and stay out while the overlay shows `clean plate: capturing` (at least 3 seconds). Make sure no mirror or window still shows you. If the room does not clear within 20 seconds, the overlay says the capture failed and the app learns the background continuously instead.
 2. Hold a peace sign for a moment, or press `1`, to vanish.
 3. Give a thumbs up, or press `1` again, to return.
-4. Press `e` to choose a different vanish effect.
+4. Press `e` to choose a different vanish effect. The app starts on `disintegrate`; `--vanish NAME` picks another.
 
 ## Keys and gestures
 
@@ -52,7 +52,7 @@ The preview window must have focus for keys to work. Letter keys also work with 
 | Thumbs up | `1` | reappear |
 | Fist | `2` | toggle glitch |
 | | `3` | toggle echo trail |
-| | `e` | select the next vanish effect (applies once the current one is idle) |
+| | `e` | select the next vanish effect, in the order of the [Effects](#effects) table, wrapping round (applies once the current one is idle) |
 | | `c` | capture a new clean plate (the old one stays if it fails) |
 | | `r` | switch to continuous learning, starting from the current plate; without a plate, forget the background |
 | | `d` | cycle view: output, mask, background |
@@ -102,6 +102,7 @@ Run `uv run webcam-fx --help` for the full list, including every tuning value an
 | `--gesture-mirror` | also try recognition on the mirrored frame |
 | `--stats-log FILE.jsonl` | where the `l` key writes |
 | `--source FILE\|synthetic`, `--bench N` | run on a file or generated scene, headless benchmark |
+| `--effect NAME` | keep one effect running, for benchmarks and demos |
 
 ## Continuous learning and clean plate
 
@@ -158,7 +159,7 @@ OBS provides one virtual camera instance, so do not press **Start Virtual Camera
 
 Other effects and the heavier stacks have not been measured live yet. The live effects time matches a hide box that covers most of the frame, so live masks seem to be larger than the generated one below. The stats log now records this as `effect_box`.
 
-**Generated scene**, on the same laptop at 1280x720. The input is a generated scene with a large person. The real models run for their cost, without camera pacing or overlay. At 30 FPS, the frame budget is 33.3 ms.
+**Generated scene, the six effects that predate the anime-style set**, on the same laptop at 1280x720. The input is a generated scene with a large person. The real models run for their cost, without camera pacing or overlay. At 30 FPS, the frame budget is 33.3 ms.
 
 | Effect | Effect stage | Pipeline p50 | Pipeline p95 |
 |---|---|---|---|
@@ -172,33 +173,20 @@ Other effects and the heavier stacks have not been measured live yet. The live e
 
 `refraction` with echo and glitch all on, with the overlay drawn, takes about 31 ms (p95 34 ms), which is roughly 32 FPS. With `pixel-dissolve` it takes about 33 ms. `--mask-refine` adds about 2 ms. These numbers exclude the camera, USB, driver and display, and they have not been measured on a live camera.
 
-**Generated scene, v0.2 effects**, on the same laptop at 1280x720 on 2026-11-29 with other apps closed: `--bench 600 --vanish NAME --effect NAME`, the effect dissolving and restoring the whole time, and the median of three runs. No camera, overlay or virtual camera, so these are not live measurements. `none` was 14.5 ms when the table above was measured, so compare rows within this table only.
+**Generated scene, the other eight vanish effects**, on the same laptop at 1280x720 on 2026-11-29: `--bench 600 --vanish NAME --effect NAME`, the effect dissolving and restoring the whole time, and the median of three runs. No camera, overlay or virtual camera, so these are not live measurements. The rows were measured in several sessions and the machine's speed differed between them, so the last column gives the p95 with no effect from the same session, alone and with `--echo`. Compare each row with that column, not with other rows or the table above.
 
-| Effect | Effect stage (mean) | Pipeline p50 / p95 | With `--echo` p50 / p95 |
-|---|---|---|---|
-| none | 0 ms | 16.9 / 22.8 ms | 19.6 / 24.4 ms |
-| `lightning-strike` | 7.0 ms | 24.1 / 31.5 ms | 26.5 / 33.8 ms |
-| `afterimage-dash` | 7.3 ms | 24.5 / 29.8 ms | 26.3 / 34.6 ms |
-| `ninja-smoke` | 8.1 ms | 26.1 / 33.9 ms | 28.2 / 37.5 ms |
+| Effect | Effect stage (mean) | Pipeline p50 / p95 | With `--echo` p50 / p95 | `none` p95, same session |
+|---|---|---|---|---|
+| `afterimage-dash` | 7.3 ms | 24.5 / 29.8 ms | 26.3 / 34.6 ms | 22.8 / 24.4 ms |
+| `lightning-strike` | 7.0 ms | 24.1 / 31.5 ms | 26.5 / 33.8 ms | 22.8 / 24.4 ms |
+| `manga-panel` | 7.2 ms | 22.9 / 25.6 ms | 25.0 / 29.2 ms | 16.8 / 19.5 ms |
+| `ninja-smoke` | 8.1 ms | 26.1 / 33.9 ms | 28.2 / 37.5 ms | 22.8 / 24.4 ms |
+| `paper-cranes` | 8.5 ms | 24.6 / 30.9 ms | 26.1 / 30.4 ms | 19.5 / 21.3 ms |
+| `petal-storm` | 6.9 ms | 22.5 / 26.0 ms | 25.1 / 28.8 ms | 17.3 / 19.4 ms |
+| `power-up-aura` | 9.6 ms | 25.6 / 29.0 ms | 29.0 / 32.7 ms | 17.3 / 19.4 ms |
+| `shadow-sink` | 7.0 ms | 22.0 / 26.0 ms | 23.9 / 27.6 ms | 17.2 / 19.5 ms |
 
-The p95 of `ninja-smoke`, and of all three with `--echo`, is above the 33.3 ms frame budget, so some frames would be late at 30 FPS.
-
-**Generated scene, second set of v0.2 effects**, measured the same way later on 2026-11-29. The machine ran faster in this session (`none` 16.8 ms p95 against 22.8 ms above), so do not compare these rows with the table above. The `power-up-aura` and `petal-storm` rows were measured again after both were redesigned (`none` was 17.3 ms p95 in that run).
-
-| Effect | Effect stage (mean) | Pipeline p50 / p95 | With `--echo` p50 / p95 |
-|---|---|---|---|
-| none | 0 ms | 14.9 / 16.8 ms | 18.1 / 19.5 ms |
-| `power-up-aura` | 9.6 ms | 25.6 / 29.0 ms | 29.0 / 32.7 ms |
-| `manga-panel` | 7.2 ms | 22.9 / 25.6 ms | 25.0 / 29.2 ms |
-| `petal-storm` | 6.9 ms | 22.5 / 26.0 ms | 25.1 / 28.8 ms |
-
-**Generated scene, last two v0.2 effects**, measured the same way on 2026-11-29.
-
-| Effect | Effect stage (mean) | Pipeline p50 / p95 | With `--echo` p50 / p95 |
-|---|---|---|---|
-| none | 0 ms | 15.3 / 17.2 ms | 18.0 / 19.5 ms |
-| `paper-cranes` | 8.5 ms | 24.6 / 30.9 ms | 26.1 / 30.4 ms |
-| `shadow-sink` | 7.0 ms | 22.0 / 26.0 ms | 23.9 / 27.6 ms |
+At 30 FPS some frames would be late where p95 is above 33.3 ms: `ninja-smoke`, and `afterimage-dash`, `lightning-strike` and `ninja-smoke` with `--echo`. Those three were measured in the slowest session.
 
 The process ran on the CPU's performance cores. Run as a background process, Windows scheduled it on the efficiency cores, where every stage took about 1.4 times as long.
 
