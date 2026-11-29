@@ -1,7 +1,13 @@
 import numpy as np
 
 from webcam_fx.config import GestureConfig
-from webcam_fx.gestures import GestureDebouncer
+from webcam_fx.gestures import (
+    GestureDebouncer,
+    merge_hands,
+    mirror_hand,
+    v_sign_score,
+    with_v_fallback,
+)
 from webcam_fx.types import Hand
 
 FPS = 30
@@ -34,6 +40,97 @@ def held(gesture: str, n: int, score: float = 0.9) -> list[list[Hand]]:
 
 def absent(n: int) -> list[list[Hand]]:
     return [[] for _ in range(n)]
+
+
+def _pose(index: float, middle: float, ring: float, pinky: float, spread: float) -> np.ndarray:
+    """A 2D hand pointing up; each finger's length factor is 1 extended, negative curled."""
+    p = np.zeros((21, 2), np.float32)
+    p[0] = (0.5, 0.9)
+    for k, (x, f, tilt) in enumerate(
+        (
+            (-0.06, index, -spread / 2),
+            (-0.02, middle, spread / 2),
+            (0.02, ring, 0.0),
+            (0.06, pinky, 0.0),
+        )
+    ):
+        base = 5 + 4 * k
+        root = np.array([0.5 + x, 0.65], np.float32)
+        d = np.array([np.sin(np.radians(tilt)), -np.cos(np.radians(tilt))], np.float32)
+        p[base] = root
+        p[base + 1] = root + d * 0.06  # PIP
+        p[base + 2] = root + d * (0.06 + 0.05 * f)
+        p[base + 3] = root + d * (0.06 + 0.09 * f)  # tip: below the PIP when f < 0
+    return p
+
+
+V_POSE = _pose(1, 1, -0.5, -0.5, 30)
+
+
+def _rotated(p: np.ndarray, degrees: float) -> np.ndarray:
+    a = np.radians(degrees)
+    r = np.array([[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]], np.float32)
+    return ((p - 0.5) @ r.T + 0.5).astype(np.float32)
+
+
+def test_v_sign_scores_high_at_any_rotation_and_when_mirrored() -> None:
+    for degrees in (0, 25, -40, 90, 180):
+        assert v_sign_score(_rotated(V_POSE, degrees), 1.0) > 0.9
+    flipped = V_POSE.copy()
+    flipped[:, 0] = 1 - flipped[:, 0]
+    assert v_sign_score(flipped, 1.0) > 0.9
+
+
+def test_v_sign_rejects_other_hand_shapes() -> None:
+    shapes = {
+        "open palm": _pose(1, 1, 1, 1, 30),
+        "fingers together": _pose(1, 1, -0.5, -0.5, 0),
+        "pointing": _pose(1, -0.5, -0.5, -0.5, 30),
+        "fist": _pose(-0.5, -0.5, -0.5, -0.5, 30),
+    }
+    for name, shape in shapes.items():
+        assert v_sign_score(shape, 1.0) < 0.5, name
+    assert v_sign_score(np.zeros((21, 2), np.float32), 1.0) == 0.0
+
+
+def test_v_sign_undoes_the_frame_aspect_ratio() -> None:
+    stretched = V_POSE.copy()
+    stretched[:, 0] = 0.5 + (stretched[:, 0] - 0.5) * 9 / 16
+    assert v_sign_score(stretched, 16 / 9) > 0.9
+
+
+def test_v_fallback_only_replaces_an_unusable_result() -> None:
+    cfg = GestureConfig(v_fallback=True)
+    unknown = Hand(V_POSE, "Right", "None", 0.8)
+    assert with_v_fallback(unknown, 1.0, cfg).gesture == "Victory"
+    sure = Hand(V_POSE, "Right", "Thumb_Up", 0.9)
+    assert with_v_fallback(sure, 1.0, cfg) is sure
+    open_palm = Hand(_pose(1, 1, 1, 1, 30), "Right", "None", 0.8)
+    assert with_v_fallback(open_palm, 1.0, cfg).gesture == "None"
+
+
+def test_v_fallback_result_fires_through_the_debouncer() -> None:
+    cfg = GestureConfig(v_fallback=True)
+    hands = [[with_v_fallback(Hand(V_POSE, "Right", "None", 0.8), 1.0, cfg)] for _ in range(30)]
+    assert [a for _, a in feed(hands, cfg)] == [["disintegrate"]]
+
+
+def test_mirror_hand_maps_back_to_the_original_frame() -> None:
+    h = Hand(V_POSE, "Left", "Victory", 0.9)
+    back = mirror_hand(mirror_hand(h))
+    assert np.allclose(back.landmarks, h.landmarks) and back.handedness == "Left"
+    assert mirror_hand(h).handedness == "Right"
+    assert mirror_hand(h).landmarks[0, 0] == 1 - h.landmarks[0, 0]
+
+
+def test_mirrored_result_only_fills_in() -> None:
+    cfg = GestureConfig(mirror=True)
+    found = hand("Thumb_Up")
+    mirrored = hand("Victory")
+    assert merge_hands([found], [mirrored], cfg) == [found]
+    nothing = hand("None")
+    assert merge_hands([nothing], [mirrored], cfg) == [nothing, mirrored]
+    assert merge_hands([], [hand("Victory", 0.3), hand("None")], cfg) == []
 
 
 def test_short_hold_does_not_fire() -> None:

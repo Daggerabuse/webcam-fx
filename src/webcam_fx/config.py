@@ -27,6 +27,7 @@ class PerceptionConfig:
     infer_width: int = 640  # models run on a downscaled copy; both resize internally anyway
     mask_ema: float = 0.6  # weight of the newest mask; lower = smoother but laggier
     num_hands: int = 2
+    segmenter: str = "general"  # general (256x256 input) | landscape (256x144 input)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,12 @@ class BackgroundConfig:
     ring_px: int = 16
     gain_max: float = 1.5  # gain is clamped to [1/gain_max, gain_max]; 1.0 disables it
     gain_ema: float = 0.3  # weight of the newest per-frame estimate
+    # Optional clean plate ("c" key): average an empty room, then stop learning.
+    plate_countdown_s: float = 3.0  # time to step out of frame
+    plate_capture_s: float = 3.0  # shortest averaging time
+    plate_timeout_s: float = 20.0  # give up and keep the old background after this
+    plate_min_frames: int = 15  # accepted frames needed for a plate
+    plate_settle_frames: int = 5  # person-free frames required before accepting any
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +72,9 @@ class GestureConfig:
     hold_s: float = 0.3  # a gesture must persist this long before it fires
     release_s: float = 0.15  # dropouts shorter than this do not count as a release
     cooldown_s: float = 1.5  # minimum time between two firings of the same gesture
+    v_fallback: bool = False  # landmark-based Victory when the classifier finds nothing
+    v_min_score: float = 0.7  # lowest landmark score that counts as a V sign
+    mirror: bool = False  # also try the mirrored frame when the first pass finds no gesture
     # MediaPipe gesture category -> action name understood by the pipeline
     actions: dict[str, str] = field(
         default_factory=lambda: {

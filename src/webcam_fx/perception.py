@@ -2,13 +2,14 @@
 
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
-from typing import Protocol
+from typing import Any, Protocol
 
 import cv2
 import mediapipe as mp
 import numpy as np
 
-from webcam_fx.config import PerceptionConfig
+from webcam_fx.config import GestureConfig, PerceptionConfig
+from webcam_fx.gestures import merge_hands, mirror_hand, with_v_fallback
 from webcam_fx.sources import SyntheticSource
 from webcam_fx.stats import StageTimer
 from webcam_fx.types import Frame, Hand, Mask
@@ -20,11 +21,19 @@ class Perceiver(Protocol):
     def close(self) -> None: ...
 
 
+SEGMENTERS = {
+    "general": "selfie_segmenter.tflite",
+    "landscape": "selfie_segmenter_landscape.tflite",
+}
+
+
 class Perception:
-    def __init__(self, config: PerceptionConfig) -> None:
+    def __init__(self, config: PerceptionConfig, gestures: GestureConfig | None = None) -> None:
         self._config = config
+        self._gestures = gestures or GestureConfig()
         vision = mp.tasks.vision
-        for name in ("selfie_segmenter.tflite", "gesture_recognizer.task"):
+        segmenter = SEGMENTERS[config.segmenter]
+        for name in (segmenter, "gesture_recognizer.task"):
             if not (config.models_dir / name).exists():
                 raise RuntimeError(
                     f"model {name} not found in {config.models_dir}; "
@@ -36,19 +45,25 @@ class Perception:
 
         self._segmenter = vision.ImageSegmenter.create_from_options(
             vision.ImageSegmenterOptions(
-                base_options=base("selfie_segmenter.tflite"),
+                base_options=base(segmenter),
                 running_mode=vision.RunningMode.VIDEO,
                 output_confidence_masks=True,
                 output_category_mask=False,
             )
         )
-        self._recognizer = vision.GestureRecognizer.create_from_options(
-            vision.GestureRecognizerOptions(
-                base_options=base("gesture_recognizer.task"),
-                running_mode=vision.RunningMode.VIDEO,
-                num_hands=config.num_hands,
+
+        def recognizer() -> Any:
+            return vision.GestureRecognizer.create_from_options(
+                vision.GestureRecognizerOptions(
+                    base_options=base("gesture_recognizer.task"),
+                    running_mode=vision.RunningMode.VIDEO,
+                    num_hands=config.num_hands,
+                )
             )
-        )
+
+        self._recognizer = recognizer()
+        # A separate instance: VIDEO mode tracks hands, so it must see one consistent view.
+        self._mirrored = recognizer() if self._gestures.mirror else None
         self._mask: Mask | None = None
         self._ts_ms = -1
         self._pool = ThreadPoolExecutor(max_workers=1)
@@ -88,9 +103,22 @@ class Perception:
 
         return mask.astype(np.float32, copy=False), self._hands
 
-    def _recognize(self, mp_image: object, ts_ms: int) -> tuple[list[Hand], float]:
+    def _recognize(self, mp_image: Any, ts_ms: int) -> tuple[list[Hand], float]:
         t0 = time.perf_counter()
-        found = self._recognizer.recognize_for_video(mp_image, ts_ms)
+        hands = self._hands_from(self._recognizer.recognize_for_video(mp_image, ts_ms), mp_image)
+        cfg = self._gestures
+        if self._mirrored is not None and not any(
+            h.gesture in cfg.actions and h.score >= cfg.min_score for h in hands
+        ):
+            flipped = mp.Image(
+                image_format=mp.ImageFormat.SRGB, data=cv2.flip(mp_image.numpy_view(), 1)
+            )
+            found = self._mirrored.recognize_for_video(flipped, ts_ms)
+            mirrored = [mirror_hand(h) for h in self._hands_from(found, flipped)]
+            hands = merge_hands(hands, mirrored, cfg)
+        return hands, time.perf_counter() - t0
+
+    def _hands_from(self, found: Any, image: Any) -> list[Hand]:
         hands = [
             Hand(
                 landmarks=np.array([(p.x, p.y) for p in landmarks], dtype=np.float32),
@@ -102,12 +130,17 @@ class Perception:
                 found.hand_landmarks, found.handedness, found.gestures, strict=True
             )
         ]
-        return hands, time.perf_counter() - t0
+        if not self._gestures.v_fallback:
+            return hands
+        aspect = image.width / image.height
+        return [with_v_fallback(h, aspect, self._gestures) for h in hands]
 
     def close(self) -> None:
         self._pool.shutdown(wait=True)
         self._segmenter.close()
         self._recognizer.close()
+        if self._mirrored is not None:
+            self._mirrored.close()
 
 
 class SyntheticPerception:

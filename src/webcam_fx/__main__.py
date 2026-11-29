@@ -68,6 +68,20 @@ _TUNING: tuple[tuple[str, str, str, type, float, float, str], ...] = (
     ("--gesture-hold-s", "gestures", "hold_s", float, 0, 5, "gesture hold before firing"),
     ("--gesture-release-s", "gestures", "release_s", float, 0, 5, "tolerated gesture dropout"),
     ("--gesture-cooldown-s", "gestures", "cooldown_s", float, 0, 30, "time between firings"),
+    ("--gesture-v-score", "gestures", "v_min_score", float, 0.01, 1, "lowest landmark V score"),
+    ("--plate-countdown-s", "background", "plate_countdown_s", float, 0, 60, "time to step out"),
+    ("--plate-capture-s", "background", "plate_capture_s", float, 0.1, 60, "averaging time"),
+    ("--plate-timeout-s", "background", "plate_timeout_s", float, 0.1, 600, "give up after"),
+    ("--plate-min-frames", "background", "plate_min_frames", int, 1, 3000, "frames for a plate"),
+    (
+        "--plate-settle-frames",
+        "background",
+        "plate_settle_frames",
+        int,
+        0,
+        300,
+        "clear frames first",
+    ),
 )
 
 
@@ -97,6 +111,9 @@ def tuned_config(config: Config, args: argparse.Namespace) -> Config:
     for _, section, name, *_ in _TUNING:
         changes.setdefault(section, {})[name] = getattr(args, f"{section}__{name}")
     changes["background"]["dropout_mode"] = args.dropout_mode
+    changes["perception"]["segmenter"] = args.segmenter
+    changes["gestures"]["v_fallback"] = args.gesture_v_fallback
+    changes["gestures"]["mirror"] = args.gesture_mirror
     return replace(config, **{k: replace(getattr(config, k), **v) for k, v in changes.items()})
 
 
@@ -133,6 +150,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="file the l key appends one JSON line of numbers to; must end in .jsonl "
         "(default: %(default)s)",
     )
+    p.add_argument(
+        "--clean-plate",
+        action="store_true",
+        help="start by capturing a clean plate (same as pressing c); default: continuous learning",
+    )
+    p.add_argument(
+        "--segmenter",
+        choices=["general", "landscape"],
+        default=defaults.perception.segmenter,
+        help="person segmentation model (default: %(default)s)",
+    )
+    p.add_argument(
+        "--gesture-v-fallback",
+        action="store_true",
+        help="detect a V sign from hand landmarks when the classifier finds nothing",
+    )
+    p.add_argument(
+        "--gesture-mirror",
+        action="store_true",
+        help="also try the mirrored frame when no gesture is found (more CPU on the worker)",
+    )
     tuning = p.add_argument_group("tuning (defaults are the built-in values)")
     tuning.add_argument(
         "--dropout-mode",
@@ -157,6 +195,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = p.parse_args(argv)
     if args.background__ring_px >= args.background__margin_px:
         p.error("--ring-px must be smaller than --margin-px")
+    if args.background__plate_timeout_s < args.background__plate_capture_s:
+        p.error("--plate-timeout-s must not be shorter than --plate-capture-s")
 
     capture = CaptureConfig(args.camera, args.width, args.height, args.fps, args.camera_format)
     width, height = args.width, args.height
@@ -171,19 +211,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             # Run the real models for their cost when they are downloaded; the mask is
             # ground truth either way because no model sees a person in a drawn ellipse.
             have_models = (config.perception.models_dir / "gesture_recognizer.task").exists()
-            real = Perception(config.perception) if have_models else None
+            real = Perception(config.perception, config.gestures) if have_models else None
             perceiver = SyntheticPerception(source, real)
         elif args.source:
             source = VideoFileSource(args.source)
-            perceiver = Perception(config.perception)
+            perceiver = Perception(config.perception, config.gestures)
         else:
             camera = CameraSource(capture)
             source = ThreadedSource(camera)
             # The negotiated size, not the requested one: the camera may have fallen back.
             width, height = camera.width, camera.height
             print(f"camera: {camera.info}", file=sys.stderr)
-            perceiver = Perception(config.perception)
+            perceiver = Perception(config.perception, config.gestures)
         pipeline = Pipeline(config, perceiver)
+        if args.clean_plate:
+            pipeline.handle_key(ord("c"))
         if args.effect == "disintegrate":
             # Both are sent every frame and ignored unless applicable: an endless
             # dissolve/restore cycle, so the effect is animating for the whole run.

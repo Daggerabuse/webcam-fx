@@ -68,6 +68,8 @@ class Pipeline:
             self.view = _VIEWS[(_VIEWS.index(self.view) + 1) % len(_VIEWS)]
         elif key == ord("r"):
             self.background.reset()
+        elif key == ord("c"):
+            self.background.request_clean_plate()
         elif key == ord("1"):
             # Each action is ignored unless it applies, so this toggles vanish/reappear.
             self._pending += ["disintegrate", "restore"]
@@ -87,6 +89,8 @@ class Pipeline:
         lines = [f"background known: {self.background.coverage:.0%}", self.background.status]
         if self.background.coverage < 0.95:
             lines.append("step out of frame to capture background")
+        if plate := self.background.plate_status:
+            lines.append(plate)
         active = [e.name for e in self.effects if e.active]
         if active:
             lines.append(f"effects: {', '.join(active)} ({self.disintegrate.state})")

@@ -19,6 +19,11 @@ MODELS = {
         f"{BASE}/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite",
         "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b",
     ),
+    "selfie_segmenter_landscape.tflite": (  # optional: --segmenter landscape
+        f"{BASE}/image_segmenter/selfie_segmenter_landscape/float16/1/"
+        "selfie_segmenter_landscape.tflite",
+        "490e9ea734313e0de10fa0cd9e3c6133e36ea4db2b7a49bde9ef019f72796b8e",
+    ),
 }
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 

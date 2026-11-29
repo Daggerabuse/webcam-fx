@@ -57,12 +57,28 @@ class BackgroundModel:
         self._last_covered: Image | None = None
         self._protected = 0.0  # fraction of pixels held by image evidence alone
         self._limit = config.guard_threshold  # the guard limit used on the last frame
+        # Clean plate: idle | countdown | capturing. A frozen model stays in use meanwhile.
+        self._frozen = False
+        self._plate = "idle"
+        self._plate_request = False
+        self._plate_note = ""  # why the last capture failed
+        self._plate_t = 0.0  # end of the countdown, then start of the capture
+        self._plate_left = 0.0
+        self._plate_sum: npt.NDArray[np.float32] | None = None
+        self._plate_seed: npt.NDArray[np.float32] | None = None  # first accepted frame, small
+        self._plate_count = 0
+        self._plate_rejected = 0
+        self._plate_clear = 0  # consecutive frames without a person
 
     @property
     def metrics(self) -> dict[str, object]:
         """Numbers for the stats log. Never pixel data."""
+        learning = "paused" if self.paused else "learning"
         return {
-            "state": "paused" if self.paused else "learning",
+            "state": "frozen" if self._frozen else learning,
+            "clean_plate": self._plate,
+            "plate_frames": self._plate_count,
+            "plate_rejected": self._plate_rejected,
             "d_raw": round(self._delta_raw, 2),
             "d_corrected": round(self._delta, 2),
             "guard_limit": round(self._limit, 2),
@@ -77,6 +93,8 @@ class BackgroundModel:
     def status(self) -> str:
         """Guard state for the overlay; d is what guard_threshold is compared against."""
         d = f"d={self._delta_raw:.0f} raw / {self._delta:.0f} corrected"
+        if self._frozen:
+            return f"background: frozen clean plate ({d})"
         if not self.paused:
             return f"background: learning ({d})"
         if self._hold_left > 0:
@@ -89,6 +107,25 @@ class BackgroundModel:
         self._age = self._last_covered = None
         self._frames = 0
         self._gain = np.ones(3, np.float32)
+        self._frozen = self._plate_request = False  # back to continuous learning
+        self._plate, self._plate_note = "idle", ""
+        self._plate_sum = self._plate_seed = None
+
+    def request_clean_plate(self) -> None:
+        """Start (or restart) a capture on the next frame; the current model stays in use."""
+        self._plate_request = True
+
+    @property
+    def plate_status(self) -> str:
+        """Overlay line for a running or failed capture; empty otherwise."""
+        if self._plate == "countdown":
+            return f"clean plate: step out, capturing in {self._plate_left:.1f}s"
+        if self._plate == "capturing":
+            return (
+                f"clean plate: capturing, {self._plate_count} frames, "
+                f"{self._plate_rejected} rejected"
+            )
+        return self._plate_note
 
     @property
     def coverage(self) -> float:
@@ -109,8 +146,16 @@ class BackgroundModel:
             self._fill = self._held = self._ref = self._ref_known = None
             self._age = self._last_covered = None
             self._changed_since = None
+            self._frozen = False  # a plate of another size is useless
+            self._plate = "idle"
+            self._plate_sum = self._plate_seed = None
         self._learned = None
         self._frames += 1  # counted while paused too, or a due fill would rerun every frame
+        now = time.perf_counter() if t is None else t
+        self._step_plate(frame, mask, now)
+        if self._frozen:
+            self._track_frozen(frame, mask)
+            return
 
         # Grow the person region by a margin before deciding what is safe to learn from.
         small = cv2.resize(mask, (w // _SMALL, h // _SMALL), interpolation=cv2.INTER_LINEAR)
@@ -134,7 +179,7 @@ class BackgroundModel:
         self._person = self._absent < self._config.absent_frames
         self._update_gain(frame, held, grown)
 
-        if self._globally_changed(frame, safe, time.perf_counter() if t is None else t):
+        if self._globally_changed(frame, safe, now):
             return
 
         first_seen = cv2.bitwise_and(safe, cv2.bitwise_not(self._known))
@@ -145,6 +190,79 @@ class BackgroundModel:
         cv2.accumulateWeighted(frame, self._bg, self._config.alpha, mask=seen_before)
         cv2.bitwise_or(self._known, safe, dst=self._known)
         self._learned = safe
+
+    def _step_plate(self, frame: Image, mask: Mask, now: float) -> None:
+        """Advance a clean-plate capture by one frame."""
+        cfg = self._config
+        if self._plate_request:
+            self._plate_request = False
+            self._plate, self._plate_note = "countdown", ""
+            self._plate_t = now + cfg.plate_countdown_s
+            self._plate_sum = self._plate_seed = None
+            self._plate_count = self._plate_rejected = self._plate_clear = 0
+        if self._plate == "idle":
+            return
+        self._plate_clear = 0 if float(mask.max()) >= 0.5 else self._plate_clear + 1
+        if self._plate == "countdown":
+            self._plate_left = self._plate_t - now
+            if self._plate_left > 0:
+                return
+            self._plate, self._plate_t = "capturing", now
+        if self._plate_clear >= cfg.plate_settle_frames and self._plate_usable(frame):
+            if self._plate_sum is None:
+                self._plate_sum = np.zeros(frame.shape, np.float32)
+            cv2.accumulate(frame, self._plate_sum)
+            self._plate_count += 1
+        else:
+            self._plate_rejected += 1
+        elapsed = now - self._plate_t
+        if elapsed >= cfg.plate_capture_s and self._plate_count >= cfg.plate_min_frames:
+            self._commit_plate()
+        elif elapsed >= cfg.plate_timeout_s:
+            self._plate = "idle"
+            self._plate_sum = self._plate_seed = None
+            self._plate_note = "clean plate failed: room not clear, kept the old background"
+
+    def _plate_usable(self, frame: Image) -> bool:
+        """Reject dark frames and frames that no longer show the scene the capture began on."""
+        h, w = frame.shape[:2]
+        size = (max(1, w // _GUARD), max(1, h // _GUARD))
+        sample = cv2.resize(frame, size, interpolation=cv2.INTER_NEAREST).astype(np.float32)
+        if float(sample.mean()) < self._config.black_level:
+            return False
+        if self._plate_seed is None:
+            self._plate_seed = sample
+            return True
+        return float(np.abs(sample - self._plate_seed).mean()) <= self._config.guard_threshold
+
+    def _commit_plate(self) -> None:
+        assert self._bg is not None and self._known is not None and self._plate_sum is not None
+        self._bg[:] = self._plate_sum / self._plate_count
+        self._known[:] = 255
+        self._fill = self._held = self._ref = self._ref_known = None
+        self._age = self._last_covered = self._changed_since = None
+        self._gain[:] = 1.0
+        self._protected = 0.0
+        self._frozen = True
+        self._plate = "idle"
+        self._plate_sum = self._plate_seed = None
+
+    def _track_frozen(self, frame: Image, mask: Mask) -> None:
+        """A frozen plate learns nothing; only its exposure follows the camera."""
+        assert self._bg is not None
+        h, w = mask.shape
+        small = cv2.resize(mask, (w // _SMALL, h // _SMALL), interpolation=cv2.INTER_LINEAR)
+        self._person = bool(np.any(small >= 0.5))
+        lh, lw = small.shape
+        step = (slice(0, lh * _SMALL, _SMALL), slice(0, lw * _SMALL, _SMALL))
+        far = cv2.dilate(small, _disc(self._config.margin_px)) < self._config.safe_threshold
+        if np.count_nonzero(far) < _GAIN_MIN:
+            return  # the person fills the frame: hold the last gain
+        live, stored = frame[step][far].astype(np.float32), self._bg[step][far]
+        gain = self._median_gain(live[::4], stored[::4])
+        self._delta_raw = float(np.abs(live - stored).mean())
+        self._delta = float(np.abs(live - stored * gain).mean())
+        self._gain += self._config.gain_ema * (gain - self._gain)
 
     def _still_there(self, live: MatLike, mask: MatLike) -> npt.NDArray[np.bool_]:
         """Pixels the mask lost but the image says the person still covers (1/4 scale).

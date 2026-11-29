@@ -66,6 +66,8 @@ def test_flags_reach_the_config() -> None:
         ["--alpha", "abc"],
         ["--ring-px", "30", "--margin-px", "24"],
         ["--stats-log", "stats.txt"],
+        ["--plate-capture-s", "5", "--plate-timeout-s", "2"],
+        ["--segmenter", "other"],
     ],
 )
 def test_bad_values_are_rejected(argv: list[str]) -> None:

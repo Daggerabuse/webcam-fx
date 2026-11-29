@@ -1,10 +1,73 @@
 """Turns noisy per-frame hand gestures into clean one-shot action events."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+import numpy as np
+import numpy.typing as npt
 
 from webcam_fx.config import GestureConfig
 from webcam_fx.types import Hand
+
+
+def _ramp(value: float, low: float, high: float) -> float:
+    return float(np.clip((value - low) / (high - low), 0, 1))
+
+
+def v_sign_score(landmarks: npt.NDArray[np.float32], aspect: float) -> float:
+    """0..1: index and middle extended and spread, ring and pinky curled.
+
+    Uses distances from the wrist and one angle, so any hand rotation or side scores alike.
+    aspect (width / height) undoes the normalised coordinates' stretch.
+    """
+    p = landmarks * np.array([aspect, 1.0], np.float32)
+    palm = float(np.linalg.norm(p[9] - p[0]))
+    if palm < 1e-6:
+        return 0.0
+
+    def reach(tip: int, pip: int) -> float:
+        return float(np.linalg.norm(p[tip] - p[0]) - np.linalg.norm(p[pip] - p[0])) / palm
+
+    a, b = p[8] - p[5], p[12] - p[9]
+    norms = float(np.linalg.norm(a) * np.linalg.norm(b))
+    if norms < 1e-9:
+        return 0.0
+    angle = float(np.degrees(np.arccos(np.clip(np.dot(a, b) / norms, -1, 1))))
+    return min(
+        _ramp(reach(8, 6), 0.05, 0.3),
+        _ramp(reach(12, 10), 0.05, 0.3),
+        _ramp(-reach(16, 14), -0.1, 0.1),
+        _ramp(-reach(20, 18), -0.1, 0.1),
+        _ramp(angle, 6, 14),
+        1 - _ramp(angle, 60, 85),
+    )
+
+
+def _acts(hand: Hand, config: GestureConfig) -> bool:
+    return hand.gesture in config.actions and hand.score >= config.min_score
+
+
+def with_v_fallback(hand: Hand, aspect: float, config: GestureConfig) -> Hand:
+    """Label a hand Victory from its landmarks when the classifier gave no usable gesture."""
+    if hand.gesture != "None" and hand.score >= config.min_score:
+        return hand
+    score = v_sign_score(hand.landmarks, aspect)
+    return replace(hand, gesture="Victory", score=score) if score >= config.v_min_score else hand
+
+
+def mirror_hand(hand: Hand) -> Hand:
+    """Map a hand found on the mirrored frame back to the original frame."""
+    landmarks = hand.landmarks.copy()
+    landmarks[:, 0] = 1 - landmarks[:, 0]
+    side = {"Left": "Right", "Right": "Left"}.get(hand.handedness, hand.handedness)
+    return replace(hand, landmarks=landmarks, handedness=side)
+
+
+def merge_hands(primary: list[Hand], mirrored: list[Hand], config: GestureConfig) -> list[Hand]:
+    """Mirrored results only fill in when the normal pass produced no usable gesture."""
+    if any(_acts(h, config) for h in primary):
+        return primary
+    return primary + [h for h in mirrored if _acts(h, config)]
 
 
 @dataclass(slots=True)

@@ -25,6 +25,7 @@ uv run webcam-fx --vcam                   # also send to the OBS virtual camera
 | Fist | `2` | toggle glitch |
 | | `d` | cycle debug view: output, mask, background |
 | | `r` | forget the learned background |
+| | `c` | capture a clean plate: step out during the countdown; press again to re-capture, `r` returns to continuous learning |
 | | `s` | toggle stats overlay |
 | | `l` | append current stats to `webcam-fx-stats.jsonl` (numbers only, git-ignored) |
 | | `q` / `Esc` | quit |
