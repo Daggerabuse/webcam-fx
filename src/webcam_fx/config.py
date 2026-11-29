@@ -171,6 +171,18 @@ class PetalStormConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class PaperCranesConfig:
+    duration_s: float = 2.4
+    cranes: int = 45  # at most this many, so that each one reads as a bird
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ShadowSinkConfig:
+    duration_s: float = 2.2
+
+
+@dataclass(frozen=True, slots=True)
 class EchoConfig:
     copies: int = 5
     interval_s: float = 0.12  # time between copies
@@ -195,5 +207,7 @@ class Config:
     power_up_aura: PowerUpAuraConfig = field(default_factory=PowerUpAuraConfig)
     manga_panel: MangaPanelConfig = field(default_factory=MangaPanelConfig)
     petal_storm: PetalStormConfig = field(default_factory=PetalStormConfig)
+    paper_cranes: PaperCranesConfig = field(default_factory=PaperCranesConfig)
+    shadow_sink: ShadowSinkConfig = field(default_factory=ShadowSinkConfig)
     echo: EchoConfig = field(default_factory=EchoConfig)
     vanish: str = "disintegrate"  # the vanish effect selected at start

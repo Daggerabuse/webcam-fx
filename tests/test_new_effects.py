@@ -69,10 +69,12 @@ def test_registry_lists_every_effect_in_cycle_order() -> None:
         "lightning-strike",
         "manga-panel",
         "ninja-smoke",
+        "paper-cranes",
         "petal-storm",
         "pixel-dissolve",
         "power-up-aura",
         "refraction",
+        "shadow-sink",
     ]
     assert [n for n, s in EFFECTS.items() if s.kind == "toggle"] == ["echo", "glitch"]
 

@@ -8,7 +8,7 @@ Inspired by VanishCam by Nicovic17; no code from it is used.
 
 ## What it does
 
-- **Vanish effects:** ten ways to disappear, each with a matching reverse when you return.
+- **Vanish effects:** twelve ways to disappear, each with a matching reverse when you return.
 - **Learned background:** by default the empty room is captured once as a clean plate; continuous learning, which learns it while you move, is the alternative.
 - **Gesture control:** gestures are debounced, so ordinary hand movement should not trigger them.
 - **Toggle effects:** an echo trail and a glitch can run on their own or on top of a vanish.
@@ -70,10 +70,12 @@ The preview window must have focus for keys to work. Letter keys also work with 
 | `lightning-strike` | vanish | the room darkens, a bolt strikes, and when the light returns you are gone |
 | `manga-panel` | vanish | the picture turns into a black-and-white comic panel, and you are gone when the colour returns |
 | `ninja-smoke` | vanish | a burst of white smoke covers you and clears to a paper talisman that fades |
+| `paper-cranes` | vanish | you break into folded paper cranes that fly off |
 | `petal-storm` | vanish | petals swirl in, cover you and scatter to show the empty room |
 | `pixel-dissolve` | vanish | you turn into coarse blocks that flicker out |
 | `power-up-aura` | vanish | golden flames rise around you and you vanish in a burst of light |
 | `refraction` | vanish | you fade out and the room behind you ripples like heat haze, so movement shows faint edges |
+| `shadow-sink` | vanish | a shadow pool spreads below you and pulls you down into it |
 | `echo` | toggle | fading copies of you follow your movement |
 | `glitch` | toggle | colour split and displaced bands on you |
 
@@ -190,6 +192,14 @@ The p95 of `ninja-smoke`, and of all three with `--echo`, is above the 33.3 ms f
 | `manga-panel` | 7.2 ms | 22.9 / 25.6 ms | 25.0 / 29.2 ms |
 | `petal-storm` | 6.9 ms | 22.5 / 26.0 ms | 25.1 / 28.8 ms |
 
+**Generated scene, last two v0.2 effects**, measured the same way on 2026-11-29.
+
+| Effect | Effect stage (mean) | Pipeline p50 / p95 | With `--echo` p50 / p95 |
+|---|---|---|---|
+| none | 0 ms | 15.3 / 17.2 ms | 18.0 / 19.5 ms |
+| `paper-cranes` | 8.5 ms | 24.6 / 30.9 ms | 26.1 / 30.4 ms |
+| `shadow-sink` | 7.0 ms | 22.0 / 26.0 ms | 23.9 / 27.6 ms |
+
 The process ran on the CPU's performance cores. Run as a background process, Windows scheduled it on the efficiency cores, where every stage took about 1.4 times as long.
 
 ## How it works
@@ -205,6 +215,7 @@ To add an effect, create a module in `src/webcam_fx/effects/` that calls `regist
 ## Known limits
 
 - Your shadow and reflections in mirrors, windows or glossy surfaces stay visible after you vanish.
+- `shadow-sink` does not detect the floor: its pool lies at the bottom of your outline, which is the frame edge when only your upper body is in view.
 - Mask quality is limited by the segmentation model, especially on hair and fast motion.
 - If the mask loses you completely for more than 300 frames (10 s at 30 FPS), continuous learning can absorb you into the background. It can happen sooner for a part of you the mask loses while it still sees the rest, or where you look like the room around you.
 - After you step out, an area never seen before is learned at once if it resembles the room around it. Otherwise it can take up to 300 frames.
