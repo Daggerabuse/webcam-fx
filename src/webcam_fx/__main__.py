@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from webcam_fx.background import scaled_radius
 from webcam_fx.config import CaptureConfig, Config
 from webcam_fx.effects import EFFECTS
 from webcam_fx.perception import Perceiver, Perception, SyntheticPerception
@@ -140,6 +141,59 @@ def tuned_config(config: Config, args: argparse.Namespace) -> Config:
     return replace(config, vanish=args.vanish, **sections)
 
 
+def _unused_flags(args: argparse.Namespace, parser: argparse.ArgumentParser) -> list[str]:
+    """Warnings for flags set away from their default that this mode never reads."""
+    default = parser.parse_args([])
+
+    def changed(dest: str) -> bool:
+        return bool(getattr(args, dest) != getattr(default, dest))
+
+    bench, vcam = bool(args.bench), args.vcam and not args.bench
+    camera = "is only used with a camera, not with --source"
+    file_only = args.source not in (None, "synthetic") and not vcam
+    refine = [(f, f"{s}__{n}") for f, s, n, *_ in _TUNING if n.startswith("refine_")]
+    v_score, min_score = args.gestures__v_min_score, args.gestures__min_score
+    rules = [
+        ("--vcam", args.vcam and bench, "is ignored with --bench"),
+        ("--vcam-overlay", args.vcam_overlay and not vcam, "needs --vcam, without --bench"),
+        ("--stats-log", changed("stats_log") and bench, "is ignored with --bench"),
+        ("--camera", args.source and changed("camera"), camera),
+        ("--camera-format", args.source and changed("camera_format"), camera),
+        ("--warmup-frames", args.source and changed("capture__warmup_frames"), camera),
+        (
+            "--fps",
+            args.source and changed("fps") and not vcam,
+            "is only used by a camera or --vcam",
+        ),
+        ("--width", file_only and changed("width"), "is not used with a video file without --vcam"),
+        (
+            "--height",
+            file_only and changed("height"),
+            "is not used with a video file without --vcam",
+        ),
+        (
+            "--mask-ema",
+            args.mask_refine and changed("perception__mask_ema"),
+            "is replaced by --mask-refine",
+        ),
+        (
+            "--gesture-v-score",
+            not args.gesture_v_fallback and changed("gestures__v_min_score"),
+            "needs --gesture-v-fallback",
+        ),
+        (
+            "--gesture-v-score",
+            args.gesture_v_fallback and v_score < min_score,
+            f"({v_score}) is below --gesture-min-score ({min_score}), so weaker V signs never fire",
+        ),
+        *(
+            (flag, not args.mask_refine and changed(dest), "needs --mask-refine")
+            for flag, dest in refine
+        ),
+    ]
+    return [f"warning: {flag} {why}" for flag, hit, why in rules if hit]
+
+
 def build_parser() -> argparse.ArgumentParser:
     d = CaptureConfig()
     defaults = Config()
@@ -156,7 +210,12 @@ def build_parser() -> argparse.ArgumentParser:
         "If MJPG is refused (auto or mjpg) the camera falls back to 640x480",
     )
     p.add_argument("--source", help="video file path, or 'synthetic'")
-    p.add_argument("--bench", type=int, metavar="N", help="headless run of N frames")
+    p.add_argument(
+        "--bench",
+        type=_bounded(int, 1, 10_000_000),
+        metavar="N",
+        help="headless run of N frames (N >= 1)",
+    )
     p.add_argument(
         "--effect",
         choices=list(EFFECTS),
@@ -237,10 +296,14 @@ def _close_all(closers: Sequence[Callable[[], None]]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     p = build_parser()
     args = p.parse_args(argv)
-    if args.background__ring_px >= args.background__margin_px:
-        p.error("--ring-px must be smaller than --margin-px")
+    if scaled_radius(args.background__ring_px) >= scaled_radius(args.background__margin_px):
+        # Both are used at 1/4 resolution, so e.g. 20 and 23 would give the same kernel.
+        p.error("--ring-px must be smaller than --margin-px, also after dividing both by 4")
     if args.background__plate_timeout_s < args.background__plate_capture_s:
         p.error("--plate-timeout-s must not be shorter than --plate-capture-s")
+
+    for warning in _unused_flags(args, p):
+        print(warning, file=sys.stderr)
 
     capture = CaptureConfig(args.camera, args.width, args.height, args.fps, args.camera_format)
     width, height = args.width, args.height
@@ -270,7 +333,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         pipeline = Pipeline(config, perceiver)
         if args.clean_plate:
             pipeline.handle_key(ord("c"))
-        if args.echo:
+        if args.echo and args.effect != "echo":  # --effect echo already turns it on
             pipeline.handle_key(ord("3"))
         if args.effect:
             pipeline.demo(args.effect)

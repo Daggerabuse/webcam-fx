@@ -144,8 +144,9 @@ def test_every_resource_is_closed_when_the_preview_never_opened(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     closed = _track_closes(monkeypatch)
+    monkeypatch.setattr(SyntheticSource, "read", lambda self: None)  # ends before frame one
     try:
-        assert main(["--source", "synthetic", "--bench", "0"]) == 0
+        assert main(["--source", "synthetic", "--width", "64", "--height", "36"]) == 0
     except cv2.error:
         pytest.fail("closing the preview raised")
     assert closed == ["source", "perceiver"]

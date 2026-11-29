@@ -20,6 +20,9 @@ from webcam_fx.types import Frame, FrameContext, Image, Mask
 
 _VIEWS = ("output", "mask", "background")
 _VANISH_ACTIONS = ("disintegrate", "restore")
+# A vanish gesture made during the opposite animation waits until this state is reached.
+_BLOCKED_BY = {"restore": "dissolving", "disintegrate": "restoring"}
+_READY = {"restore": "hidden", "disintegrate": "idle"}
 
 
 class Pipeline:
@@ -41,6 +44,7 @@ class Pipeline:
         self.view = "output"
         self.auto_actions: list[str] = []  # fired every frame; used by the benchmark
         self._pending: list[str] = []
+        self._queued: str | None = None  # a vanish gesture waiting for an animation
         self._last_t: float | None = None
         self._debug: tuple[Mask, Image] | None = None  # mask and background of the last frame
 
@@ -55,11 +59,19 @@ class Pipeline:
         self._last_t = t
         ctx = FrameContext(frame.image, mask, background, hands, t, dt)
         with timer.stage("effects"):
-            actions = self.debouncer.update(hands, t) + self._pending + self.auto_actions
+            gestures = self.debouncer.update(hands, t)
+            for action in gestures:
+                if action in _VANISH_ACTIONS:  # the newest vanish gesture replaces a waiting one
+                    blocked = self._current.state == _BLOCKED_BY[action]
+                    self._queued = action if blocked else None
+            actions = gestures + self._pending + self.auto_actions
             self._pending = []
             # Never swapped mid-animation, or the person would pop back into view.
             if not self._current.active:
                 self._current = self._selected
+            if self._queued is not None and self._current.state == _READY[self._queued]:
+                actions.append(self._queued)
+                self._queued = None
             for action in actions:
                 targets = [self._current] if action in _VANISH_ACTIONS else self.toggles
                 for effect in targets:
@@ -188,6 +200,8 @@ def run(
         stats.frame_done(frame.t_captured, t_sent, frame.index, timer.take(), frame.read_s)
         if poll_key is not None:
             key = poll_key()
+            if ord("A") <= key <= ord("Z"):  # Caps Lock or Shift
+                key += ord("a") - ord("A")
             if key in (ord("q"), 27):
                 break
             if key == ord("s"):

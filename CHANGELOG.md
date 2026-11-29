@@ -55,16 +55,13 @@ All notable changes to this project are documented here.
 - A virtual camera failure mid-session no longer stops the preview.
 - `refraction` no longer processes the whole frame on real masks.
 - `--bench` no longer draws the overlay. README performance numbers are re-measured.
-
-### Known issues
-
-- `--echo --effect echo` toggles echo twice, so it starts off.
-- `--bench 0` is treated as no benchmark and can open the real camera. A negative value crashes.
-- `--ring-px` and `--margin-px` can pass validation yet round to the same kernel, which stops exposure matching.
-- A thumbs up during a dissolve is ignored and must be repeated after the cooldown.
-- Caps Lock disables the letter keys, including `q`. `Esc` still quits.
-- An interrupted `fetch_models.py` rewrite can leave a truncated model file.
-- Some flags silently do nothing in certain modes: `--vcam-overlay` without `--vcam`, `--refine-*` without `--mask-refine`, `--mask-ema` with it, `--gesture-v-score` without the fallback or below `--gesture-min-score`, and capture flags with `--source`.
+- `--echo --effect echo` starts with echo on instead of toggling it twice.
+- `--bench` requires a positive frame count, so `--bench 0` no longer opens the camera.
+- `--ring-px` and `--margin-px` are rejected when they round to the same kernel, which stopped exposure matching.
+- A thumbs up during a dissolve, or a peace sign during a return, takes effect when the animation finishes.
+- Letter keys, including `q`, work with Caps Lock on.
+- `fetch_models.py` never rewrites a verified model, and an interrupted download leaves no partial file.
+- Flags that have no effect in the chosen mode print a warning.
 
 ## 0.1.0 - 2026-11-13
 

@@ -22,9 +22,14 @@ _GUARD_MIN = 0.05  # known non-person fraction below which the guard cannot judg
 _GAIN_MIN = 50  # ring samples (at 1/4 resolution) needed to re-estimate the gain
 
 
+def scaled_radius(radius_px: int) -> int:
+    """The radius in pixels at the 1/_SMALL scale the mask morphology works at."""
+    return max(1, radius_px // _SMALL)
+
+
 def _disc(radius_px: int) -> MatLike:
     """Elliptical structuring element for a full-resolution radius, at 1/_SMALL scale."""
-    k = 2 * max(1, radius_px // _SMALL) + 1
+    k = 2 * scaled_radius(radius_px) + 1
     return cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
 
 

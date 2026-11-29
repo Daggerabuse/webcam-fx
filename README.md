@@ -44,7 +44,7 @@ uv run webcam-fx --vcam                   # also send to the virtual camera
 
 ## Keys and gestures
 
-The preview window must have focus for keys to work.
+The preview window must have focus for keys to work. Letter keys also work with Caps Lock on. A peace sign or thumbs up made while the opposite animation is still running takes effect when it finishes.
 
 | Gesture | Key | Action |
 |---|---|---|

@@ -4,6 +4,7 @@ This is the only network access in the project. Run: uv run python scripts/fetch
 """
 
 import hashlib
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -33,20 +34,28 @@ def main() -> int:
     failed = False
     for name, (url, expected) in MODELS.items():
         path = MODELS_DIR / name
-        if not path.exists():
-            print(f"downloading {name}")
-            with urllib.request.urlopen(url, timeout=60) as response:
-                data = response.read()
-        else:
+        if path.exists():
             data = path.read_bytes()
+            if hashlib.sha256(data).hexdigest() == expected:
+                print(f"ok {name} ({len(data)} bytes)")  # verified: never rewritten
+                continue
+            path.unlink()  # never leave an unverified model on disk
+            print(f"replacing {name}: its hash does not match")
+        print(f"downloading {name}")
+        with urllib.request.urlopen(url, timeout=60) as response:
+            data = response.read()
         actual = hashlib.sha256(data).hexdigest()
         if actual != expected:
-            # Never leave an unverified model on disk.
-            path.unlink(missing_ok=True)
             print(f"HASH MISMATCH {name}: expected {expected}, got {actual}", file=sys.stderr)
             failed = True
             continue
-        path.write_bytes(data)
+        # Written beside the target and renamed, so an interrupted run leaves no partial model.
+        part = path.with_name(path.name + ".part")
+        try:
+            part.write_bytes(data)
+            os.replace(part, path)
+        finally:
+            part.unlink(missing_ok=True)
         print(f"ok {name} ({len(data)} bytes)")
     return 1 if failed else 0
 
