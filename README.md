@@ -8,7 +8,7 @@ Inspired by VanishCam by Nicovic17; no code from it is used.
 
 ## What it does
 
-- **Vanish effects:** seven ways to disappear, each with a matching reverse when you return.
+- **Vanish effects:** ten ways to disappear, each with a matching reverse when you return.
 - **Learned background:** by default the empty room is captured once as a clean plate; continuous learning, which learns it while you move, is the alternative.
 - **Gesture control:** gestures are debounced, so ordinary hand movement should not trigger them.
 - **Toggle effects:** an echo trail and a glitch can run on their own or on top of a vanish.
@@ -68,15 +68,18 @@ The preview window must have focus for keys to work. Letter keys also work with 
 | `disintegrate` | vanish | you break into drifting particles |
 | `ink-bleed` | vanish | you dissolve from the edges inward, like watercolour |
 | `lightning-strike` | vanish | the room darkens, a bolt strikes, and when the light returns you are gone |
+| `manga-panel` | vanish | the picture turns into a black-and-white comic panel, and you are gone when the colour returns |
 | `ninja-smoke` | vanish | a burst of white smoke covers you and clears to a paper talisman that fades |
+| `petal-storm` | vanish | petals swirl in, cover you and scatter to show the empty room |
 | `pixel-dissolve` | vanish | you turn into coarse blocks that flicker out |
+| `power-up-aura` | vanish | golden flames rise around you and you vanish in a burst of light |
 | `refraction` | vanish | you fade out and the room behind you ripples like heat haze, so movement shows faint edges |
 | `echo` | toggle | fading copies of you follow your movement |
 | `glitch` | toggle | colour split and displaced bands on you |
 
 The current effect name appears only in the local preview overlay, never on the virtual camera.
 
-**Flashing light:** `lightning-strike` and `afterimage-dash` flash once per vanish or return. No more than three flashes start in any one second, and a flash raises the average brightness of the picture by at most 40 of 255 levels. If you or your viewers are sensitive to flashing light, use another effect.
+**Flashing light:** `lightning-strike`, `afterimage-dash` and `power-up-aura` flash once per vanish or return. No more than three flashes start in any one second, and a flash raises the average brightness of the picture by at most 40 of 255 levels. `manga-panel` crossfades the whole picture to black and white and back over 0.2 s, with the same brightness cap. If you or your viewers are sensitive to flashing light, use another effect.
 
 ## Useful options
 
@@ -177,6 +180,15 @@ Other effects and the heavier stacks have not been measured live yet. The live e
 | `ninja-smoke` | 8.1 ms | 26.1 / 33.9 ms | 28.2 / 37.5 ms |
 
 The p95 of `ninja-smoke`, and of all three with `--echo`, is above the 33.3 ms frame budget, so some frames would be late at 30 FPS.
+
+**Generated scene, second set of v0.2 effects**, measured the same way later on 2026-11-29. The machine ran faster in this session (`none` 16.8 ms p95 against 22.8 ms above), so do not compare these rows with the table above. The `power-up-aura` and `petal-storm` rows were measured again after both were redesigned (`none` was 17.3 ms p95 in that run).
+
+| Effect | Effect stage (mean) | Pipeline p50 / p95 | With `--echo` p50 / p95 |
+|---|---|---|---|
+| none | 0 ms | 14.9 / 16.8 ms | 18.1 / 19.5 ms |
+| `power-up-aura` | 9.6 ms | 25.6 / 29.0 ms | 29.0 / 32.7 ms |
+| `manga-panel` | 7.2 ms | 22.9 / 25.6 ms | 25.0 / 29.2 ms |
+| `petal-storm` | 6.9 ms | 22.5 / 26.0 ms | 25.1 / 28.8 ms |
 
 The process ran on the CPU's performance cores. Run as a background process, Windows scheduled it on the efficiency cores, where every stage took about 1.4 times as long.
 

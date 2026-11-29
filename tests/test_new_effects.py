@@ -67,8 +67,11 @@ def test_registry_lists_every_effect_in_cycle_order() -> None:
         "disintegrate",
         "ink-bleed",
         "lightning-strike",
+        "manga-panel",
         "ninja-smoke",
+        "petal-storm",
         "pixel-dissolve",
+        "power-up-aura",
         "refraction",
     ]
     assert [n for n, s in EFFECTS.items() if s.kind == "toggle"] == ["echo", "glitch"]
@@ -263,8 +266,8 @@ def test_cycle_key_selects_the_next_effect_and_wraps() -> None:
         "disintegrate",
         "ink-bleed",
         "lightning-strike",
+        "manga-panel",
         "ninja-smoke",
-        "pixel-dissolve",
     ]
 
 

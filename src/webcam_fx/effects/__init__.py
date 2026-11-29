@@ -7,8 +7,11 @@ from webcam_fx.effects import (
     glitch,  # noqa: F401
     ink_bleed,  # noqa: F401
     lightning_strike,  # noqa: F401
+    manga_panel,  # noqa: F401
     ninja_smoke,  # noqa: F401
+    petal_storm,  # noqa: F401
     pixel_dissolve,  # noqa: F401
+    power_up_aura,  # noqa: F401
     refraction,  # noqa: F401
 )
 from webcam_fx.effects.registry import EFFECTS, Effect, EffectSpec, VanishEffect, register

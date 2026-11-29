@@ -1,4 +1,4 @@
-"""Lightning strike, afterimage dash and ninja smoke, the overlay hook and flash limits."""
+"""The v0.2 vanish effects, the overlay hook and the flash limits."""
 
 from typing import Any, cast
 
@@ -15,8 +15,15 @@ from webcam_fx.sources import SyntheticSource
 from webcam_fx.stats import StageTimer
 from webcam_fx.types import Frame, FrameContext, Hand, Image
 
-NEW = ["afterimage-dash", "lightning-strike", "ninja-smoke"]
-FLASHING = ["afterimage-dash", "lightning-strike"]
+NEW = [
+    "afterimage-dash",
+    "lightning-strike",
+    "manga-panel",
+    "ninja-smoke",
+    "petal-storm",
+    "power-up-aura",
+]
+FLASHING = ["afterimage-dash", "lightning-strike", "power-up-aura"]
 DT = 1 / 30
 
 
@@ -94,7 +101,7 @@ def test_retriggering_fast_cannot_flash_more_often() -> None:
     effects = [_build(name) for name in FLASHING]  # the limit is shared between them
     flashed = 0
     for i in range(30):  # a new animation every 1/30 s
-        effect = effects[i % 2]
+        effect = effects[i % len(effects)]
         effect._plan(_ctx(i * DT))
         flashed += effect._pulse(_ctx(i * DT), effect.flash_at) > 0
     assert flashed == MAX_FLASHES
@@ -111,6 +118,71 @@ def test_one_flash_per_animation(name: str, monkeypatch: pytest.MonkeyPatch) -> 
     assert len(asked) == 1
     _run(effect, "restore", False)
     assert len(asked) == 2
+
+
+def test_manga_dots_stay_coarse_and_are_built_once_per_resolution() -> None:
+    effect = _build("manga-panel")
+    assert all(effect._pitch(h) >= 6 for h in (180, 360, 720, 1080))
+    _run(effect, "disintegrate", False)
+    screen, lines = effect._screen, effect._lines
+    _run(effect, "restore", False)
+    assert effect._screen is screen and effect._lines is lines
+
+
+@pytest.mark.parametrize("colour", [(230, 20, 20), (20, 230, 230), (5, 5, 5), (245, 245, 245)])
+@pytest.mark.parametrize("dt", [DT, 0.1])  # 0.1 is the longest step the pipeline allows
+def test_manga_cut_stays_within_the_limit_in_coloured_rooms(
+    colour: tuple[int, int, int], dt: float
+) -> None:
+    room = np.full((180, 320, 3), colour, np.uint8)
+    mask = _ctx().mask
+    effect = _build("manga-panel")
+    previous = float(room.mean())
+    for action, end in [("disintegrate", "hidden"), ("restore", "idle")]:
+        effect.trigger(action, FrameContext(room, mask.copy(), room, [], 0.0, dt))
+        while effect.state != end:
+            mean = float(effect.render(FrameContext(room, mask.copy(), room, [], 0.0, dt)).mean())
+            assert abs(mean - previous) <= MAX_RISE + 1
+            assert mean - float(room.mean()) <= MAX_RISE + 1
+            previous = mean
+
+
+@pytest.mark.parametrize("brightness", [0, 90, 230])
+def test_aura_leaves_the_person_as_captured_until_the_burst(brightness: int) -> None:
+    room = np.full((180, 320, 3), brightness, np.uint8)
+    mask = _ctx().mask
+    frame = room.copy()
+    frame[mask > 0] = (30, 60, 80)
+    effect = _build("power-up-aura")
+    effect.trigger("disintegrate", FrameContext(frame, mask.copy(), room, [], 0.0, DT))
+    checked = 0
+    while effect._progress < effect.flash_at - effect.flash_half - DT:
+        out = effect.render(FrameContext(frame, mask.copy(), room, [], 0.0, DT))
+        assert np.array_equal(out[mask > 0], frame[mask > 0])
+        checked += 1
+    assert checked > 20
+
+
+def test_petal_soft_layer_is_brief_and_never_solid(monkeypatch: pytest.MonkeyPatch) -> None:
+    effect = _build("petal-storm")
+    used: list[float] = []
+    draw = effect._draw_soft
+
+    def record(out: Image, points: Any, seen: Any, strength: float) -> None:
+        used.append(effect._progress)
+        assert 0 < strength <= 1
+        draw(out, points, seen, strength)
+
+    monkeypatch.setattr(effect, "_draw_soft", record)
+    _run(effect, "disintegrate", False)
+    assert used and min(used) > 0.41 and max(used) < 0.59
+    assert len(used) * DT <= 0.4
+
+
+def test_petals_are_capped() -> None:
+    effect = _build("petal-storm")
+    effect._plan(_ctx())
+    assert len(effect._petals) == Config().petal_storm.petals <= 500
 
 
 class _Truth:
@@ -138,7 +210,7 @@ def test_frame_mean_never_jumps_past_the_limit(name: str, brightness: float) -> 
         mean = float(pipeline.process(Frame(image, 100 + i * DT, i), StageTimer()).mean())
         if previous is not None:
             assert mean - previous <= MAX_RISE + 1, f"frame {i}"
-        if name in FLASHING:
+        if name in [*FLASHING, "manga-panel"]:
             assert mean - float(image.mean()) <= MAX_RISE + 1, f"frame {i}"
         previous = mean
 

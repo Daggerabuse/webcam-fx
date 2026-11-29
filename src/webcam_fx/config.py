@@ -151,6 +151,26 @@ class NinjaSmokeConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class PowerUpAuraConfig:
+    duration_s: float = 2.0
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class MangaPanelConfig:
+    duration_s: float = 2.0
+    dot_pitch_px: int = 8  # halftone cell at 720p; never drawn below 6
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class PetalStormConfig:
+    duration_s: float = 2.2
+    petals: int = 420  # the cost grows with every petal
+    seed: int = 0
+
+
+@dataclass(frozen=True, slots=True)
 class EchoConfig:
     copies: int = 5
     interval_s: float = 0.12  # time between copies
@@ -172,5 +192,8 @@ class Config:
     lightning_strike: LightningStrikeConfig = field(default_factory=LightningStrikeConfig)
     afterimage_dash: AfterimageDashConfig = field(default_factory=AfterimageDashConfig)
     ninja_smoke: NinjaSmokeConfig = field(default_factory=NinjaSmokeConfig)
+    power_up_aura: PowerUpAuraConfig = field(default_factory=PowerUpAuraConfig)
+    manga_panel: MangaPanelConfig = field(default_factory=MangaPanelConfig)
+    petal_storm: PetalStormConfig = field(default_factory=PetalStormConfig)
     echo: EchoConfig = field(default_factory=EchoConfig)
     vanish: str = "disintegrate"  # the vanish effect selected at start

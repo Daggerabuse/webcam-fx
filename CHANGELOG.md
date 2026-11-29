@@ -7,6 +7,7 @@ All notable changes to this project are documented here.
 ### Added
 
 - `lightning-strike`, `afterimage-dash` and `ninja-smoke` vanish effects with matching reverses, drawn procedurally with no image or sound assets.
+- `power-up-aura`, `manga-panel` and `petal-storm` vanish effects with matching reverses, also procedural. The manga panel's dot screen and speed lines are built once per resolution, and its cut is crossfaded and brightness-capped.
 - An overlay step for vanish effects, so they can draw outside the box around the person.
 - Flash limits: one flash per animation, at most three in any second, and a cap on how much a flash brightens the picture.
 - Effect registry: an effect is one module that calls `register()`.
