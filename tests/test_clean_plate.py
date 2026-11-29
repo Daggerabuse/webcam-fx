@@ -141,11 +141,14 @@ def test_dark_frames_are_not_captured() -> None:
     assert float(model._bg.mean()) == 150  # type: ignore[union-attr]
 
 
-def test_reset_returns_to_continuous_learning() -> None:
+def test_reset_returns_to_continuous_learning_from_the_plate() -> None:
     model, clock = _captured()
     model.reset()
-    clock.feed(_room(80), EMPTY, 3)
+    clock.feed(_room(150), EMPTY, 3)
     assert model.metrics["state"] == "learning"
+    assert model.estimate().mean() == 150
+    model.reset()  # no plate any more: this one forgets
+    clock.feed(_room(80), EMPTY, 3)
     assert model.estimate().mean() == 80
 
 

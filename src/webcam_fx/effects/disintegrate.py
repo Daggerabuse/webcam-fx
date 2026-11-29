@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
+from webcam_fx.boxes import fit, low_box, paste, share
 from webcam_fx.config import DisintegrateConfig
 from webcam_fx.effects.registry import register
 from webcam_fx.types import FrameContext, Image, Mask
@@ -22,6 +23,7 @@ _SOFT_S = 0.05  # softness of the dissolve front, in seconds of sweep
 
 class Disintegrate:
     name = "disintegrate"
+    box_share = 0.0  # part of the frame the last render worked on, for the stats log
 
     def __init__(self, config: DisintegrateConfig) -> None:
         self._config = config
@@ -130,8 +132,19 @@ class Disintegrate:
             visible = np.clip((self._release - self._clock) / _SOFT_S + 0.5, 0, 1)
         # Gain of 3: hide even weakly detected parts (fingers, hair). Hiding too much
         # only shows more background; hiding too little leaves body parts floating.
-        to_bg = cv2.resize(np.clip(hide * 3, 0, 1) * (1 - visible), (w, h))
-        out = cast(Image, cv2.blendLinear(ctx.background, ctx.frame, to_bg, 1 - to_bg))
+        low = np.clip(hide * 3, 0, 1) * (1 - visible)
+        found = low_box(low)
+        if found is None:  # nothing to hide: copy only if particles are drawn on top
+            self.box_share = 0.0
+            out = ctx.frame.copy() if len(self._age) else ctx.frame
+        else:  # only the box around the person changes
+            (ly0, ly1, lx0, lx1), box = fit(found, low.shape, (h, w))
+            y0, y1, x0, x1 = box
+            self.box_share = share(box, (h, w))
+            to_bg = cv2.resize(low[ly0:ly1, lx0:lx1], (x1 - x0, y1 - y0))
+            crop = (slice(y0, y1), slice(x0, x1))
+            blended = cv2.blendLinear(ctx.background[crop], ctx.frame[crop], to_bg, 1 - to_bg)
+            out = paste(ctx.frame, box, cast(Image, blended))
         ctx.mask = cast(Mask, cv2.multiply(ctx.mask, cv2.resize(visible, (w, h))))
         self._draw(out)
 

@@ -37,7 +37,7 @@ uv run webcam-fx                          # camera 0, preview window
 uv run webcam-fx --vcam                   # also send to the virtual camera
 ```
 
-1. Move around for a few seconds, or step out of frame, until the overlay shows `background known` near 100%.
+1. Step out of frame during the 3-second countdown at start-up, and stay out while the overlay shows `clean plate: capturing` (at least 3 seconds). Make sure no mirror or window still shows you. If the room does not clear within 20 seconds, the overlay says the capture failed and the app learns the background continuously instead.
 2. Hold a peace sign for a moment, or press `1`, to vanish.
 3. Give a thumbs up, or press `1` again, to return.
 4. Press `e` to choose a different vanish effect.
@@ -53,8 +53,8 @@ The preview window must have focus for keys to work. Letter keys also work with 
 | Fist | `2` | toggle glitch |
 | | `3` | toggle echo trail |
 | | `e` | select the next vanish effect (applies once the current one is idle) |
-| | `c` | capture a clean plate; press again to re-capture |
-| | `r` | forget the background and return to continuous learning |
+| | `c` | capture a new clean plate (the old one stays if it fails) |
+| | `r` | switch to continuous learning, starting from the current plate; without a plate, forget the background |
 | | `d` | cycle view: output, mask, background |
 | | `s` | toggle the stats overlay |
 | | `l` | append current stats to the stats log |
@@ -82,7 +82,7 @@ Run `uv run webcam-fx --help` for the full list, including every tuning value an
 | `--vcam` | also send to the virtual camera |
 | `--vanish NAME` | vanish effect selected at start |
 | `--echo` | start with the echo trail on |
-| `--clean-plate` | start by capturing a clean plate |
+| `--continuous` | skip the start-up clean plate and learn the background continuously |
 | `--camera N` | choose another camera |
 | `--width`, `--height`, `--fps` | requested capture mode |
 | `--camera-format auto\|mjpg\|yuy2` | camera pixel format |
@@ -95,9 +95,11 @@ Run `uv run webcam-fx --help` for the full list, including every tuning value an
 
 ## Continuous learning and clean plate
 
-**Continuous learning** is the default. The app keeps learning every pixel that is safely away from you, so it follows gradual lighting changes and needs no setup. Areas you have never uncovered are a blurred guess until you move.
+**Clean plate** is the default and the recommended mode. At start-up, step out during the 3-second countdown, and the empty room is averaged for at least 3 seconds and then frozen. Frames with a person, dark frames and changed scenes are rejected. A frozen plate follows exposure but not a moved camera or a large lighting change, so press `c` to capture a new one. If a capture fails, the previous plate stays.
 
-**Clean plate** gives the sharpest result in a stable room. Press `c`, step out during the 3-second countdown, and the empty room is averaged for at least 3 seconds and then frozen. Frames with a person, dark frames and changed scenes are rejected. If the room never clears, the capture fails and the previous background stays. A frozen plate follows exposure but not a moved camera or a large lighting change, so press `c` to re-capture or `r` to return to continuous learning.
+**Continuous learning** takes over when the start-up capture fails, with `--continuous`, or when you press `r`. It keeps learning every pixel that is safely away from you, so it follows gradual lighting changes. After `r` it starts from the current plate. Without a plate, areas the camera has never seen behind you are a blurred guess until you move, which shows as a blurry patch when you sit still.
+
+**Mirrors and reflections:** a mirror, window or glossy surface shows your reflection, which stays visible after you vanish. If it shows you while the plate is captured, the reflection becomes part of the plate. Turn mirrors away or cover them before you start.
 
 ## Virtual camera with OBS
 
@@ -117,6 +119,7 @@ OBS provides one virtual camera instance, so do not press **Start Virtual Camera
 | `camera stalled` or `camera stopped delivering frames` | check the USB connection and whether another app took the camera, then restart |
 | About 10 FPS | add light, or use `--camera-format mjpg` |
 | Dark patch right after startup | `--warmup-frames 30` |
+| Blurry patch behind you when you sit still | capture a clean plate with `c` (the default at start-up) |
 | Your silhouette forms in the background | `--dropout-max-frames 900`, or use a clean plate |
 | Patch lingers after you leave | `--dropout-diff 30` or `--dropout-max-frames 150` |
 | Patch brightness is off after an exposure change | `--gain-max 1.75` |
@@ -135,19 +138,31 @@ OBS provides one virtual camera instance, so do not press **Start Virtual Camera
 
 ## Performance
 
-Measured on an Intel i7-14650HX laptop, CPU only, at 1280x720, on 2026-11-24. The input is a generated scene with a large person. The real models run for their cost, without camera pacing or overlay. At 30 FPS, the frame budget is 33.3 ms.
+**Live**, measured on an Intel i7-14650HX laptop, CPU only, on 2026-11-24. A 1280x720 MJPG webcam ran at 30 FPS, with a person sitting in front of it. `disintegrate` was hidden, with no toggles, the overlay on and continuous learning. The stats log holds one line, covering 2,437 frames:
+
+| Measure | Value |
+|---|---|
+| Output | 29.7 FPS (the camera delivered 29.6 FPS, so the camera sets the rate), 1 frame dropped |
+| Latency, capture to output | p50 29.9 ms, p95 31.5 ms |
+| Stages | segment 4.9 ms, background 10.2 ms, effects 8.6 ms, overlay 2.0 ms, output 2.7 ms |
+
+Other effects and the heavier stacks have not been measured live yet. The live effects time matches a hide box that covers most of the frame, so live masks seem to be larger than the generated one below. The stats log now records this as `effect_box`.
+
+**Generated scene**, on the same laptop at 1280x720. The input is a generated scene with a large person. The real models run for their cost, without camera pacing or overlay. At 30 FPS, the frame budget is 33.3 ms.
 
 | Effect | Effect stage | Pipeline p50 | Pipeline p95 |
 |---|---|---|---|
-| none | 0 ms | 17.2 ms | 18.6 ms |
-| `glitch` | 5.0 ms | 22.2 ms | 23.9 ms |
-| `disintegrate` | 8.3 ms | 25.5 ms | 27.7 ms |
-| `echo` | 7.3 ms | 24.1 ms | 26.0 ms |
-| `pixel-dissolve` | 11.7 ms | 28.7 ms | 30.9 ms |
-| `ink-bleed` | 11.3 ms | 28.6 ms | 30.7 ms |
-| `refraction` | 13.3 ms | 30.4 ms | 32.2 ms |
+| none | 0 ms | 14.5 ms | 16.1 ms |
+| `glitch` | 2.4 ms | 17.0 ms | 19.0 ms |
+| `disintegrate` | 6.0 ms | 20.7 ms | 22.5 ms |
+| `echo` | 2.9 ms | 17.5 ms | 18.7 ms |
+| `pixel-dissolve` | 8.5 ms | 23.4 ms | 25.1 ms |
+| `ink-bleed` | 8.3 ms | 23.1 ms | 24.7 ms |
+| `refraction` | 8.8 ms | 23.9 ms | 25.5 ms |
 
-`refraction` with echo and glitch all on, with the overlay drawn, takes about 44 ms (p95 47 ms), which is roughly 23 FPS. `--mask-refine` adds about 2 ms. These numbers exclude the camera, USB, driver and display, and they have not been measured on a live camera.
+`refraction` with echo and glitch all on, with the overlay drawn, takes about 31 ms (p95 34 ms), which is roughly 32 FPS. With `pixel-dissolve` it takes about 33 ms. `--mask-refine` adds about 2 ms. These numbers exclude the camera, USB, driver and display, and they have not been measured on a live camera.
+
+The process ran on the CPU's performance cores. Run as a background process, Windows scheduled it on the efficiency cores, where every stage took about 1.4 times as long.
 
 ## How it works
 
@@ -161,7 +176,7 @@ To add an effect, create a module in `src/webcam_fx/effects/` that calls `regist
 
 ## Known limits
 
-- Your shadow and reflections stay visible after you vanish.
+- Your shadow and reflections in mirrors, windows or glossy surfaces stay visible after you vanish.
 - Mask quality is limited by the segmentation model, especially on hair and fast motion.
 - If the mask loses you completely for more than 300 frames (10 s at 30 FPS), continuous learning can absorb you into the background. It can happen sooner for a part of you the mask loses while it still sees the rest, or where you look like the room around you.
 - After you step out, an area never seen before is learned at once if it resembles the room around it. Otherwise it can take up to 300 frames.

@@ -11,7 +11,7 @@ All notable changes to this project are documented here.
 - Three vanish effects with matching reverses: `refraction` (heat-haze cloak), `pixel-dissolve` (coarse flickering blocks) and `ink-bleed` (watercolour from the edges inward).
 - `echo` trail as an independent toggle (`3` key, `--echo`).
 - `--mask-refine`, off by default: motion-aware temporal smoothing and image-guided mask edges.
-- Optional clean-plate mode (`c` key, `--clean-plate`) with countdown, rejection of person, dark and changed frames, re-capture, and the old background kept on failure.
+- Clean-plate mode (`c` key) with countdown, rejection of person, dark and changed frames, re-capture, and the old background kept on failure.
 - `--segmenter landscape` for MediaPipe's landscape selfie segmenter.
 - `--gesture-v-fallback` for landmark-based peace sign detection, and `--gesture-mirror` for recognition on the mirrored frame.
 - CLI flags for the tuning values, listed in `--help` with defaults and ranges.
@@ -24,6 +24,8 @@ All notable changes to this project are documented here.
 
 ### Changed
 
+- A clean plate is captured at start-up: a countdown, then the empty room. If it fails, continuous learning takes over and the preview says so. `--continuous` skips it; `--bench` skips it unless `--clean-plate` is given.
+- `r` switches to continuous learning starting from the current plate, so nothing behind you turns into a blurred guess. Without a plate it still forgets the background.
 - Mask dropouts are handled with image evidence: a pixel stays protected while the image shows the person is still there. `--dropout-mode legacy` keeps the old behaviour.
 - The exposure gain limit is tightened from 2.0 to 1.5.
 - The guard limit scales with room brightness.
@@ -62,6 +64,16 @@ All notable changes to this project are documented here.
 - Letter keys, including `q`, work with Caps Lock on.
 - `fetch_models.py` never rewrites a verified model, and an interrupted download leaves no partial file.
 - Flags that have no effect in the chosen mode print a warning.
+
+### Performance
+
+- Effects and the hide region work only inside the box around the person, where a blend can change a pixel.
+- Echo and glitch draw on the frame in place once an earlier effect has made its own copy.
+- An effect with nothing to hide returns the frame without copying it, a box that covers the whole frame is blended without an extra copy, and `ink-bleed` processes only its box.
+- Faster dropout evidence, scene gain and exposure matching in the background model, and one pass for the stage statistics.
+- On the generated scene, the heaviest stack (a vanish effect, echo, glitch and the overlay) drops from about 43 ms to 31–33 ms at 720p. With real segmenter masks the boxes are larger and the gain is smaller.
+- Re-rendered frames differ from the previous code by at most two 8-bit levels: two only in a few `refraction` pixels, whose warp amplifies a one-level difference, and one elsewhere.
+- `effect_box` in the stats log: the part of the frame the vanish effect worked on.
 
 ## 0.1.0 - 2026-11-13
 

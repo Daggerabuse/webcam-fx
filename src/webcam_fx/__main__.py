@@ -244,10 +244,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="file the l key appends one JSON line of numbers to; must end in .jsonl "
         "(default: %(default)s)",
     )
-    p.add_argument(
+    plate = p.add_mutually_exclusive_group()
+    plate.add_argument(
         "--clean-plate",
         action="store_true",
-        help="start by capturing a clean plate (same as pressing c); default: continuous learning",
+        help="capture a clean plate at start (same as pressing c); the default except with --bench",
+    )
+    plate.add_argument(
+        "--continuous",
+        action="store_true",
+        help="skip the start-up clean plate and learn the background continuously",
     )
     p.add_argument(
         "--segmenter",
@@ -282,6 +288,11 @@ def build_parser() -> argparse.ArgumentParser:
             help=f"{text} [{low}..{high}] (default: %(default)s)",
         )
     return p
+
+
+def _start_with_plate(args: argparse.Namespace) -> bool:
+    """Live runs capture a clean plate first; benchmarks only when asked, to stay comparable."""
+    return bool(args.clean_plate or not (args.continuous or args.bench))
 
 
 def _close_all(closers: Sequence[Callable[[], None]]) -> None:
@@ -331,8 +342,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"camera: {camera.info}", file=sys.stderr)
             perceiver = Perception(config.perception, config.gestures)
         pipeline = Pipeline(config, perceiver)
-        if args.clean_plate:
-            pipeline.handle_key(ord("c"))
+        if _start_with_plate(args):
+            pipeline.handle_key(ord("c"))  # falls back to continuous learning if it fails
         if args.echo and args.effect != "echo":  # --effect echo already turns it on
             pipeline.handle_key(ord("3"))
         if args.effect:

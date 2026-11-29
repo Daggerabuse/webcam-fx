@@ -6,9 +6,10 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
+from webcam_fx.boxes import Box
 from webcam_fx.config import PixelDissolveConfig
 from webcam_fx.effects.registry import register
-from webcam_fx.effects.reveal import RevealEffect
+from webcam_fx.effects.reveal import RevealEffect, Visible
 from webcam_fx.types import FrameContext, Image, Mask
 
 _FLICKER_BAND = 0.18  # share of the animation a block spends flickering before it is gone
@@ -38,7 +39,7 @@ class PixelDissolve(RevealEffect):
         self._noise = self._rng.random((rows, columns), dtype=np.float32)
         self._flicker_clock = 0.0
 
-    def _prepare(self, ctx: FrameContext, hide: Mask, progress: float) -> None:
+    def _prepare(self, ctx: FrameContext, hide: Mask, box: Box | None, progress: float) -> None:
         self._flicker_clock += ctx.dt
         if self._flicker_clock >= 1 / self._config.flicker_hz:
             self._flicker_clock = 0.0
@@ -51,26 +52,38 @@ class PixelDissolve(RevealEffect):
         elif progress <= 0:
             self._alive = np.ones_like(self._alive)
 
-    def _visible(self, ctx: FrameContext, progress: float) -> Mask:
+    def _visible(self, ctx: FrameContext, progress: float) -> npt.NDArray[np.uint8]:
         h, w = ctx.mask.shape
-        alive = self._alive.astype(np.float32)
-        return cast(Mask, cv2.resize(alive, (w, h), interpolation=cv2.INTER_NEAREST))
+        alive = self._alive.astype(np.uint8)  # 0/1: cheaper than float at full resolution
+        resized = cv2.resize(alive, (w, h), interpolation=cv2.INTER_NEAREST)
+        return cast(npt.NDArray[np.uint8], resized)
 
-    def _person(self, ctx: FrameContext, visible: Mask, progress: float) -> Image:
+    def _person(self, ctx: FrameContext, visible: Visible, progress: float, box: Box) -> Image:
+        y0, y1, x0, x1 = box
+        crop = ctx.frame[y0:y1, x0:x1]
         if progress <= 0:
-            return ctx.frame
+            return crop
         h, w = ctx.mask.shape
         cells = self._cells
         cover = cv2.resize(ctx.mask, cells, interpolation=cv2.INTER_AREA)
         coarse = (progress >= self._gone_at * _MOSAIC_LEAD) & self._alive & (cover >= _MIN_COVER)
         if not coarse.any():
-            return ctx.frame
+            return crop
         tiny = cv2.resize(ctx.frame, cells, interpolation=cv2.INTER_AREA)
-        blocks = cv2.resize(tiny, (w, h), interpolation=cv2.INTER_NEAREST)
-        where = cv2.resize(coarse.astype(np.uint8) * 255, (w, h), interpolation=cv2.INTER_NEAREST)
-        out = ctx.frame.copy()
+        # The block of each pixel in the box, picked as an INTER_NEAREST upscale would.
+        rows, cols = _nearest(y0, y1, h, cells[1]), _nearest(x0, x1, w, cells[0])
+        blocks = tiny.take(rows, axis=0).take(cols, axis=1)
+        where = coarse.astype(np.uint8).take(rows, axis=0).take(cols, axis=1)
+        out = crop.copy()
         cv2.copyTo(blocks, where, out)
         return out
+
+
+def _nearest(start: int, stop: int, dst: int, src: int) -> npt.NDArray[np.intp]:
+    """Source index of each destination pixel, as cv2.resize INTER_NEAREST computes it."""
+    scale = 1.0 / (dst / src)
+    index = np.floor(np.arange(start, stop) * scale).astype(np.intp)
+    return cast(npt.NDArray[np.intp], np.minimum(index, src - 1))
 
 
 register("pixel-dissolve", "vanish", lambda config: PixelDissolve(config.pixel_dissolve))

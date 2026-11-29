@@ -33,3 +33,4 @@ class FrameContext:
     hands: list[Hand]
     t: float  # seconds, monotonic
     dt: float  # seconds since the previous frame
+    owned: bool = False  # frame is the pipeline's own copy, so effects may draw on it

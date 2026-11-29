@@ -23,6 +23,11 @@ class Effect(Protocol):
 
         Reads ctx.frame (the image so far) and may narrow ctx.mask so that later
         effects only touch what is still visible of the person.
+
+        Return ctx.frame itself, or a new array the effect keeps no reference to: the
+        pipeline treats any other array as its own copy, which later effects draw on.
+        Draw on ctx.frame in place only when ctx.owned is True; otherwise it may be the
+        camera's frame, which the background model and the virtual camera also use.
         """
         ...
 

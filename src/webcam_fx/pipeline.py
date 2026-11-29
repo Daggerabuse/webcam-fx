@@ -81,7 +81,10 @@ class Pipeline:
                 ctx.mask = self.background.hide_mask(mask)
             for effect in self.effects:
                 if effect.active:
-                    ctx.frame = effect.render(ctx)
+                    out = effect.render(ctx)
+                    # Never the camera's frame once an effect has made its own image.
+                    ctx.owned = ctx.owned or out is not ctx.frame
+                    ctx.frame = out
         self._debug = mask, background
         return ctx.frame
 
@@ -129,6 +132,8 @@ class Pipeline:
             "background": self.background.metrics,
             "effect": self._current.state,
             "vanish_effect": self._current.name,
+            # Part of the frame the vanish effect worked on last frame: large means slow.
+            "effect_box": round(float(getattr(self._current, "box_share", 0.0)), 4),
             "toggles": [e.name for e in self.toggles if e.active],
             "view": self.view,
             "tuning": asdict(self.config.background),

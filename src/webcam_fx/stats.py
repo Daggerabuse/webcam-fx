@@ -101,21 +101,24 @@ class Stats:
             return 0.0
         return float(np.percentile(self._latency, percentile)) * 1000
 
+    def _stage_totals(self) -> dict[str, tuple[float, int, float]]:
+        """Per stage, in one pass over the window: sum, frame count and maximum."""
+        totals: dict[str, tuple[float, int, float]] = {}
+        for stages in self._stages:
+            for k, v in stages.items():
+                total, n, top = totals.get(k, (0.0, 0, v))
+                totals[k] = (total + v, n + 1, max(top, v))
+        return totals
+
     @property
     def stage_ms(self) -> dict[str, float]:
-        names = dict.fromkeys(k for s in self._stages for k in s)
         # Mean over the frames that have the stage: async stages do not report every frame.
-        return {
-            k: sum(s[k] for s in self._stages if k in s)
-            / sum(1 for s in self._stages if k in s)
-            * 1000
-            for k in names
-        }
+        return {k: total / n * 1000 for k, (total, n, _) in self._stage_totals().items()}
 
     @property
     def stage_max_ms(self) -> dict[str, float]:
         """Slowest frame in the window per stage: shows which stage a latency spike is in."""
-        return {k: max(s[k] for s in self._stages if k in s) * 1000 for k in self.stage_ms}
+        return {k: top * 1000 for k, (_, _, top) in self._stage_totals().items()}
 
     def summary(self) -> dict[str, object]:
         return {
@@ -163,8 +166,8 @@ def draw_overlay(image: Image, stats: Stats, extra: Sequence[str] = ()) -> None:
         f"FPS {stats.fps:.1f}",
         f"latency p50 {stats.latency_ms(50):.1f} ms  p95 {stats.latency_ms(95):.1f} ms",
         *(
-            f"{k} {v:.2f} ms  max {m:.0f}"
-            for (k, v), m in zip(stats.stage_ms.items(), stats.stage_max_ms.values(), strict=True)
+            f"{k} {total / n * 1000:.2f} ms  max {top * 1000:.0f}"
+            for k, (total, n, top) in stats._stage_totals().items()
         ),
         f"dropped {stats.dropped}",
         *extra,

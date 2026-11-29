@@ -12,6 +12,7 @@ import numpy as np
 import numpy.typing as npt
 from cv2.typing import MatLike
 
+from webcam_fx.boxes import fit, low_box
 from webcam_fx.config import BackgroundConfig
 from webcam_fx.types import Image, Mask
 
@@ -20,6 +21,12 @@ _FILL = 8  # the unknown-pixel fill is computed at 1/8 resolution
 _GUARD = 8  # the global-change guard samples every 8th pixel
 _GUARD_MIN = 0.05  # known non-person fraction below which the guard cannot judge
 _GAIN_MIN = 50  # ring samples (at 1/4 resolution) needed to re-estimate the gain
+
+
+def _channel_max(diff: MatLike) -> npt.NDArray[np.float32]:
+    """Largest of the three channels per pixel; far faster than .max(axis=2) on small images."""
+    d = np.asarray(diff)
+    return cast(npt.NDArray[np.float32], np.maximum(np.maximum(d[..., 0], d[..., 1]), d[..., 2]))
 
 
 def scaled_radius(radius_px: int) -> int:
@@ -107,6 +114,15 @@ class BackgroundModel:
         return f"background: paused ({d}), resets when you step out"
 
     def reset(self) -> None:
+        """Back to continuous learning: from the frozen plate if there is one, else from scratch."""
+        if self._frozen and self._bg is not None:
+            # The plate is the best starting point: nothing behind the person is unknown.
+            self._frozen = self._plate_request = False
+            self._plate, self._plate_note = "idle", ""
+            self._plate_sum = self._plate_seed = None
+            self._held = self._learned = self._ref = self._ref_known = None
+            self._age = self._last_covered = self._changed_since = None
+            return
         self._bg = self._known = self._fill = self._changed_since = None
         self._held = self._learned = self._ref = self._ref_known = None
         self._age = self._last_covered = None
@@ -184,7 +200,11 @@ class BackgroundModel:
         seen_before = cv2.bitwise_and(safe, self._known)
         # alpha=1 copies the frame into newly uncovered pixels; a slow average elsewhere
         # follows lighting changes without letting brief mask errors burn in.
-        cv2.accumulateWeighted(frame, self._bg, 1.0, mask=first_seen)
+        # alpha=1 is a plain copy, and newly uncovered pixels are few: only their box.
+        x, y, bw, bh = cv2.boundingRect(first_seen)
+        if bw:
+            new = (slice(y, y + bh), slice(x, x + bw))
+            np.copyto(self._bg[new], frame[new], where=first_seen[new][..., None] > 0)
         cv2.accumulateWeighted(frame, self._bg, self._config.alpha, mask=seen_before)
         cv2.bitwise_or(self._known, safe, dst=self._known)
         self._learned = safe
@@ -204,11 +224,14 @@ class BackgroundModel:
 
     def hide_mask(self, mask: Mask) -> Mask:
         """The mask plus what the dropout hold still counts as person, for hiding them."""
-        if self._held is None:
+        found = None if self._held is None else low_box(self._held)
+        if self._held is None or found is None:
             return mask
-        h, w = mask.shape
-        held = cv2.resize(self._held, (w, h), interpolation=cv2.INTER_LINEAR)
-        return cast(Mask, np.maximum(mask, held))
+        (ly0, ly1, lx0, lx1), (y0, y1, x0, x1) = fit(found, self._held.shape, mask.shape)
+        held = cv2.resize(self._held[ly0:ly1, lx0:lx1], (x1 - x0, y1 - y0))
+        out = mask.copy()
+        np.maximum(mask[y0:y1, x0:x1], held, out=out[y0:y1, x0:x1])
+        return out
 
     def _step_plate(self, frame: Image, mask: Mask, now: float) -> None:
         """Advance a clean-plate capture by one frame."""
@@ -240,7 +263,11 @@ class BackgroundModel:
         elif elapsed >= cfg.plate_timeout_s:
             self._plate = "idle"
             self._plate_sum = self._plate_seed = None
-            self._plate_note = "clean plate failed: room not clear, kept the old background"
+            self._plate_note = (
+                "clean plate failed: room not clear, kept the old background"
+                if self._frozen
+                else "clean plate failed: room not clear, using continuous learning"
+            )
 
     def _plate_usable(self, frame: Image) -> bool:
         """Reject dark frames and frames that no longer show the scene the capture began on."""
@@ -312,7 +339,8 @@ class BackgroundModel:
         self._age = np.where(
             covered, np.uint16(0), np.minimum(self._age, cfg.dropout_max_frames) + 1
         ).astype(np.uint16)
-        self._last_covered[covered] = np.asarray(live)[covered]
+        pixels = np.ascontiguousarray(live)
+        np.copyto(self._last_covered, pixels, where=covered[..., None])
         lost = (self._age > 0) & (self._age <= cfg.dropout_max_frames)
         if self.paused or not lost.any():  # paused: the stored room is not comparable
             self._protected = 0.0
@@ -320,16 +348,17 @@ class BackgroundModel:
         lh, lw = mask.shape
         known = self._known[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL] > 0
         stored = self._bg[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL] * self._gain
-        now = np.asarray(live, np.float32)
-        differs = np.abs(now - stored).max(axis=2) > cfg.dropout_diff
-        unchanged = np.abs(now - self._last_covered).max(axis=2) <= cfg.dropout_diff
+        now = pixels.astype(np.float32)
+        differs = _channel_max(cv2.absdiff(now, stored)) > cfg.dropout_diff
+        # Exact on 8-bit pixels: the difference of two integers needs no float.
+        unchanged = _channel_max(cv2.absdiff(pixels, self._last_covered)) <= cfg.dropout_diff
         unseen = unchanged
         if not covered.any():
             if known.any():
                 if self._fill is None:
                     self._fill = self._compute_fill(cast(Image, cv2.convertScaleAbs(self._bg)))
                 fill = self._fill[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL] * self._gain
-                unseen = unchanged | (np.abs(now - fill).max(axis=2) > cfg.dropout_diff)
+                unseen = unchanged | (_channel_max(cv2.absdiff(now, fill)) > cfg.dropout_diff)
             else:
                 unseen = np.ones(mask.shape, np.bool_)  # nothing known to compare with
         still = lost & ((known & differs) | (~known & unseen))
@@ -373,7 +402,11 @@ class BackgroundModel:
         if np.count_nonzero(far) < _GAIN_MIN:
             self._ref = self._ref_known = None  # retry once more of the scene is known
             return None
-        return self._median_gain(live[far][::4], self._ref[far][::4])
+        # Every 4th far pixel, picked by index: the same samples as live[far][::4].
+        pick = np.flatnonzero(far)[::4]
+        return self._median_gain(
+            np.asarray(live).reshape(-1, 3)[pick], self._ref.reshape(-1, 3)[pick]
+        )
 
     def _median_gain(self, live: MatLike, stored: MatLike) -> npt.NDArray[np.float32]:
         """Robust per-channel live/stored ratio of Nx3 samples, clamped to gain_max."""
@@ -450,13 +483,21 @@ class BackgroundModel:
                 self._fill = self._compute_fill(out)
             cv2.copyTo(self._fill, cv2.bitwise_not(self._known), out)
         if match_exposure:
-            matched = cast(Image, cv2.transform(out, np.diag(self._gain)))
             # Pixels learned this frame already follow the camera; only the stale ones
             # (behind the person, or all while paused) need the gain. Applied to all, the
             # "d" view showed the person's outline as a patch of different brightness.
-            if self._learned is not None:
-                cv2.copyTo(out, self._learned, matched)
-            out = matched
+            gain = np.diag(self._gain)
+            if self._learned is None:
+                return cast(Image, cv2.transform(out, gain))
+            stale = cv2.bitwise_not(self._learned)
+            x, y, bw, bh = cv2.boundingRect(stale)  # the gain is only needed in this box
+            if bw:
+                region = out[y : y + bh, x : x + bw]
+                np.copyto(
+                    region,
+                    cv2.transform(region, gain),
+                    where=stale[y : y + bh, x : x + bw, None] > 0,
+                )
         return out
 
     def _compute_fill(self, bg: Image) -> Image:

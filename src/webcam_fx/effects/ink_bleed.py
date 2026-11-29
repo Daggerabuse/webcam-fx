@@ -10,9 +10,10 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
+from webcam_fx.boxes import Box
 from webcam_fx.config import InkBleedConfig
 from webcam_fx.effects.registry import register
-from webcam_fx.effects.reveal import RevealEffect
+from webcam_fx.effects.reveal import RevealEffect, Visible
 from webcam_fx.types import FrameContext, Image, Mask
 
 _LOW = 4  # the front is computed at 1/4 resolution
@@ -63,25 +64,35 @@ class InkBleed(RevealEffect):
         self._band = cast(Mask, (4 * visible * (1 - visible) * (small > 0.1)).astype(np.float32))
         return cast(Mask, cv2.resize(visible.astype(np.float32), (w, h)))
 
-    def _person(self, ctx: FrameContext, visible: Mask, progress: float) -> Image:
+    def _person(self, ctx: FrameContext, visible: Visible, progress: float, box: Box) -> Image:
+        """The frame in box, with the pooled pigment drawn along the front."""
+        by0, by1, bx0, bx1 = box
+        person = ctx.frame[by0:by1, bx0:bx1]
         if self._band is None or not 0 < progress < 1:
-            return ctx.frame
+            return person
         columns = np.flatnonzero(self._band.max(axis=0) > 0)
         rows = np.flatnonzero(self._band.max(axis=1) > 0)
         if not columns.size:
-            return ctx.frame
+            return person
         # Only the box around the wet front is processed.
         ly0, ly1, lx0, lx1 = int(rows[0]), int(rows[-1]) + 1, int(columns[0]), int(columns[-1]) + 1
         h, w = ctx.mask.shape
         y0, y1, x0, x1 = ly0 * _LOW, min(h, ly1 * _LOW), lx0 * _LOW, min(w, lx1 * _LOW)
+        # The part of the front inside box; the front lies within box unless the box fell back.
+        iy0, iy1, ix0, ix1 = max(y0, by0), min(y1, by1), max(x0, bx0), min(x1, bx1)
+        if iy0 >= iy1 or ix0 >= ix1:
+            return person
         size = (x1 - x0, y1 - y0)
         crop = ctx.frame[y0:y1, x0:x1]
         tiny = cv2.resize(crop, (lx1 - lx0, ly1 - ly0), interpolation=cv2.INTER_AREA)
         wet = cv2.convertScaleAbs(cv2.GaussianBlur(tiny, (0, 0), 2.0), alpha=_PIGMENT)
         wet = cv2.resize(wet, size, interpolation=cv2.INTER_LINEAR)
         band = cv2.resize(self._band[ly0:ly1, lx0:lx1], size)
-        out = ctx.frame.copy()
-        out[y0:y1, x0:x1] = cv2.blendLinear(wet, crop, band, 1 - band)
+        front = cv2.blendLinear(wet, crop, band, 1 - band)
+        out = person.copy()
+        out[iy0 - by0 : iy1 - by0, ix0 - bx0 : ix1 - bx0] = front[
+            iy0 - y0 : iy1 - y0, ix0 - x0 : ix1 - x0
+        ]
         return out
 
 

@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
+from webcam_fx.boxes import Box
 from webcam_fx.config import RefractionConfig
 from webcam_fx.effects.registry import register
 from webcam_fx.effects.reveal import RevealEffect
@@ -54,7 +55,7 @@ class Refraction(RevealEffect):
         self._low_x, self._low_y = np.meshgrid(lx, ly)
         self._last = self._motion = None
 
-    def _prepare(self, ctx: FrameContext, hide: Mask, progress: float) -> None:
+    def _prepare(self, ctx: FrameContext, hide: Mask, box: Box | None, progress: float) -> None:
         cfg = self._config
         h, w = ctx.mask.shape
         self._ensure_grids(h, w)
@@ -67,7 +68,14 @@ class Refraction(RevealEffect):
         motion = cast(Mask, np.maximum(np.clip(moved * 4, 0, 1), held * _MOTION_DECAY))
         self._last, self._motion = cast(Mask, small), motion
 
-        cover = cv2.resize(hide, (lw, lh), interpolation=cv2.INTER_AREA)
+        if box is None:
+            self._roi = None
+            return
+        # The 1/4-scale hide region; outside box it is too weak to ripple anything.
+        by0, by1, bx0, bx1 = box
+        cover = np.zeros((lh, lw), np.float32)
+        cy, cx, ch, cw = by0 // _LOW, bx0 // _LOW, (by1 - by0) // _LOW, (bx1 - bx0) // _LOW
+        cover[cy : cy + ch, cx : cx + cw] = cv2.resize(hide, (cw, ch), interpolation=cv2.INTER_AREA)
         columns = np.flatnonzero(cover.max(axis=0) > _ROI_MIN)
         rows = np.flatnonzero(cover.max(axis=1) > _ROI_MIN)
         if not columns.size:
@@ -92,9 +100,8 @@ class Refraction(RevealEffect):
         self._shift_x = cast(_Field, cv2.resize((amp * u).astype(np.float32), size))
         self._shift_y = cast(_Field, cv2.resize((amp * v).astype(np.float32), size))
 
-    def _visible(self, ctx: FrameContext, progress: float) -> Mask:
-        fade = 1 - progress * progress * (3 - 2 * progress)
-        return cast(Mask, np.full(ctx.mask.shape, fade, np.float32))
+    def _visible(self, ctx: FrameContext, progress: float) -> np.float32:
+        return np.float32(1 - progress * progress * (3 - 2 * progress))  # the same everywhere
 
     def _finish(self, out: Image, progress: float) -> Image:
         # One warp of the composite: the person melts into the haze as the ripple grows.
