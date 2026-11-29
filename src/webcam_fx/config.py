@@ -17,6 +17,8 @@ class CaptureConfig:
 @dataclass(frozen=True, slots=True)
 class StatsConfig:
     window: int = 120  # frames in the rolling window
+    # Numbers only, appended by the "l" key. Git-ignored through *.jsonl.
+    log_path: Path = Path(__file__).resolve().parents[2] / "webcam-fx-stats.jsonl"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,12 +37,20 @@ class BackgroundConfig:
     # Mask dropouts: a person pixel stays unlearnable, and the person counts as present,
     # until the mask has been empty there for this many consecutive frames.
     absent_frames: int = 15
+    # evidence: after that hold, a pixel the person covered stays protected while the image
+    # says they are still there, up to dropout_max_frames. legacy: the hold alone.
+    dropout_mode: str = "evidence"
+    dropout_max_frames: int = 300
+    dropout_diff: float = 20.0  # per-channel difference (0-255) that counts as "changed"
     fill_every: int = 15  # frames between recomputing the fill for unknown pixels
     # Global-change guard: mean abs difference (0-255) between the frame and the learned
     # background over known non-person pixels, after dividing out a per-channel gain (so
     # exposure changes do not count); above it nothing is learned (lens covered). In dim
     # rooms the limit is lower, a quarter of the stored brightness.
     guard_threshold: float = 25.0
+    guard_relative: float = 0.25  # limit as a fraction of the stored brightness
+    guard_floor: float = 6.0  # limit in the darkest rooms; sensor noise measures 3 to 5
+    black_level: float = 8.0  # stored brightness below which the model is a dark frame
     guard_hold_s: float = 8.0  # a change lasting this long is a new scene: re-learn it
     # Exposure matching: per-channel gain live/stored, measured in a ring from ring_px to
     # margin_px around the person (outside the hide region, inside the frozen margin).

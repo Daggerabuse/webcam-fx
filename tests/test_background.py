@@ -106,7 +106,9 @@ def test_brightness_change_is_not_a_scene_change() -> None:
     darker = (source.true_background * 0.75).astype(np.uint8)
     model.update(darker, EMPTY, 0.0)
     assert not model.paused
-    assert "d=34 raw / 0 corrected" in model.status
+    # Raw d depends on which pixels are comparable, which the dropout mode changes slightly.
+    assert 30 <= model.metrics["d_raw"] <= 36  # type: ignore[operator]
+    assert model.metrics["d_corrected"] == pytest.approx(0, abs=1)
 
 
 def _person_frame(background: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -393,6 +395,74 @@ def test_exposure_gain_limit_is_tight() -> None:
     for i in range(60):
         model.update(frame, mask, (i + 1) * DT)
     assert float(model._gain.min()) >= 1 / 1.5 - 0.01
+
+
+def _sit_with_dropouts(
+    config: BackgroundConfig, dropout: int, exposure: float = 1.0, frames: int = 900
+) -> tuple[BackgroundModel, np.ndarray, np.ndarray, float]:
+    """Room learned, then a dark person sits still; the mask vanishes every 2 s."""
+    source = SyntheticSource(320, 180)
+    mask = source.mask_for(30)
+    model = BackgroundModel(config)
+    model.update(_room(150), EMPTY, 0.0)
+    live = _room(round(150 * exposure))
+    live[mask > 0] = (20, 20, 20)
+    t = 0.0
+    for _ in range(30):  # the mask locks on before the first dropout
+        t += DT
+        model.update(live, mask, t)
+    for i in range(frames):
+        t += DT
+        model.update(live, EMPTY if i % 60 < dropout else mask, t)
+    return model, mask, live, t
+
+
+@pytest.mark.parametrize("exposure", [1.0, 0.8])
+@pytest.mark.parametrize("dropout", [20, 40])
+def test_repeated_long_dropouts_do_not_darken_the_model(dropout: int, exposure: float) -> None:
+    model, mask, _, _ = _sit_with_dropouts(BackgroundConfig(), dropout, exposure)
+    assert model._bg is not None
+    assert abs(float(model._bg[mask > 0].mean()) - 150) < 1
+
+
+def test_legacy_dropout_mode_keeps_the_old_behaviour() -> None:
+    model, mask, _, _ = _sit_with_dropouts(BackgroundConfig(dropout_mode="legacy"), 20)
+    assert model._bg is not None
+    assert float(model._bg[mask > 0].mean()) < 100
+
+
+def test_person_stepping_out_after_dropouts_is_learned_again() -> None:
+    model, mask, _, t = _sit_with_dropouts(BackgroundConfig(), 20, frames=120)
+    for i in range(30):
+        model.update(_room(150), EMPTY, t + (i + 1) * DT)
+    assert model._learned is not None and np.all(model._learned[mask > 0] == 255)
+    assert not model._person
+
+
+def test_dropout_does_not_burn_a_person_into_never_seen_pixels() -> None:
+    source = SyntheticSource(320, 180)
+    mask = source.mask_for(30)
+    frame = _room(150)
+    frame[mask > 0] = (20, 20, 20)
+    model = BackgroundModel(BackgroundConfig())
+    t = 0.0
+    for i in range(330):
+        t += DT
+        model.update(frame, EMPTY if i > 30 and i % 60 < 20 else mask, t)
+    assert model._known is not None and not model._known[mask > 0].any()
+    for _ in range(30):  # they really leave: the uncovered room is learned
+        t += DT
+        model.update(_room(150), EMPTY, t)
+    assert model.coverage == 1.0
+    assert abs(float(model.estimate()[mask > 0].mean()) - 150) < 1
+
+
+def test_protection_ends_after_the_maximum_hold() -> None:
+    config = BackgroundConfig(dropout_max_frames=60)
+    model, mask, live, t = _sit_with_dropouts(config, 0, frames=0)
+    for i in range(150):  # the mask is gone for good, so this counts as a scene change
+        model.update(live, EMPTY, t + (i + 1) * DT)
+    assert model._bg is not None and float(model._bg[mask > 0].mean()) < 140
 
 
 def test_person_edges_missed_by_the_mask_do_not_leak() -> None:

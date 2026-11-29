@@ -3,7 +3,9 @@
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from pathlib import Path
 
 from webcam_fx.config import CaptureConfig, Config
 from webcam_fx.perception import Perceiver, Perception, SyntheticPerception
@@ -18,9 +20,89 @@ from webcam_fx.sources import (
 )
 from webcam_fx.stats import Stats
 
+# flag, config section, field, type, min, max, help
+_TUNING: tuple[tuple[str, str, str, type, float, float, str], ...] = (
+    (
+        "--warmup-frames",
+        "capture",
+        "warmup_frames",
+        int,
+        0,
+        300,
+        "camera frames discarded at start",
+    ),
+    ("--infer-width", "perception", "infer_width", int, 64, 1920, "model input width in pixels"),
+    ("--mask-ema", "perception", "mask_ema", float, 0.01, 1, "weight of the newest mask"),
+    ("--alpha", "background", "alpha", float, 0.001, 1, "background learning rate per frame"),
+    ("--margin-px", "background", "margin_px", int, 1, 200, "no learning this close to you"),
+    ("--safe-threshold", "background", "safe_threshold", float, 0.01, 0.99, "mask below = safe"),
+    ("--dropout-hold-frames", "background", "absent_frames", int, 1, 600, "mask-loss hold"),
+    (
+        "--dropout-max-frames",
+        "background",
+        "dropout_max_frames",
+        int,
+        1,
+        18000,
+        "longest image-evidence protection (evidence mode)",
+    ),
+    (
+        "--dropout-diff",
+        "background",
+        "dropout_diff",
+        float,
+        1,
+        255,
+        "per-channel difference counted as changed (evidence mode)",
+    ),
+    ("--fill-every", "background", "fill_every", int, 1, 600, "frames between fill updates"),
+    ("--guard-threshold", "background", "guard_threshold", float, 1, 255, "guard limit, maximum"),
+    ("--guard-relative", "background", "guard_relative", float, 0.01, 1, "limit / room brightness"),
+    ("--guard-floor", "background", "guard_floor", float, 0, 255, "guard limit, minimum"),
+    ("--guard-hold-s", "background", "guard_hold_s", float, 0.1, 600, "seconds until new scene"),
+    ("--black-level", "background", "black_level", float, 0, 255, "model darker = dark frame"),
+    ("--ring-px", "background", "ring_px", int, 1, 199, "inner radius of the gain ring"),
+    ("--gain-max", "background", "gain_max", float, 1, 4, "exposure gain limit (1 disables)"),
+    ("--gain-ema", "background", "gain_ema", float, 0.01, 1, "weight of the newest gain"),
+    ("--gesture-min-score", "gestures", "min_score", float, 0, 1, "lowest accepted gesture score"),
+    ("--gesture-hold-s", "gestures", "hold_s", float, 0, 5, "gesture hold before firing"),
+    ("--gesture-release-s", "gestures", "release_s", float, 0, 5, "tolerated gesture dropout"),
+    ("--gesture-cooldown-s", "gestures", "cooldown_s", float, 0, 30, "time between firings"),
+)
 
-def main(argv: Sequence[str] | None = None) -> int:
+
+def _bounded(kind: type, low: float, high: float) -> Callable[[str], float]:
+    def parse(text: str) -> float:
+        try:
+            value: float = kind(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"not a valid {kind.__name__}: {text}") from None
+        if not low <= value <= high:  # also rejects nan
+            raise argparse.ArgumentTypeError(f"must be between {low} and {high}")
+        return value
+
+    return parse
+
+
+def _jsonl_path(text: str) -> Path:
+    path = Path(text)
+    if path.suffix != ".jsonl":  # the extension is what keeps the log out of git
+        raise argparse.ArgumentTypeError("the stats log must end in .jsonl")
+    return path
+
+
+def tuned_config(config: Config, args: argparse.Namespace) -> Config:
+    """Apply the tuning flags to config."""
+    changes: dict[str, dict[str, object]] = {}
+    for _, section, name, *_ in _TUNING:
+        changes.setdefault(section, {})[name] = getattr(args, f"{section}__{name}")
+    changes["background"]["dropout_mode"] = args.dropout_mode
+    return replace(config, **{k: replace(getattr(config, k), **v) for k, v in changes.items()})
+
+
+def build_parser() -> argparse.ArgumentParser:
     d = CaptureConfig()
+    defaults = Config()
     p = argparse.ArgumentParser(prog="webcam-fx")
     p.add_argument("--camera", type=int, default=d.camera)
     p.add_argument("--width", type=int, default=d.width)
@@ -44,11 +126,42 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument(
         "--vcam-overlay", action="store_true", help="show the stats overlay on the virtual camera"
     )
+    p.add_argument(
+        "--stats-log",
+        type=_jsonl_path,
+        default=defaults.stats.log_path,
+        help="file the l key appends one JSON line of numbers to; must end in .jsonl "
+        "(default: %(default)s)",
+    )
+    tuning = p.add_argument_group("tuning (defaults are the built-in values)")
+    tuning.add_argument(
+        "--dropout-mode",
+        choices=["evidence", "legacy"],
+        default=defaults.background.dropout_mode,
+        help="how a lost mask is handled; legacy is the old hold only (default: %(default)s)",
+    )
+    for flag, section, name, kind, low, high, text in _TUNING:
+        tuning.add_argument(
+            flag,
+            dest=f"{section}__{name}",
+            type=_bounded(kind, low, high),
+            default=getattr(getattr(defaults, section), name),
+            metavar=kind.__name__.upper(),
+            help=f"{text} [{low}..{high}] (default: %(default)s)",
+        )
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    p = build_parser()
     args = p.parse_args(argv)
+    if args.background__ring_px >= args.background__margin_px:
+        p.error("--ring-px must be smaller than --margin-px")
 
     capture = CaptureConfig(args.camera, args.width, args.height, args.fps, args.camera_format)
     width, height = args.width, args.height
-    config = Config(capture=capture)
+    config = tuned_config(Config(capture=capture), args)
+    capture = config.capture
     source: FrameSource | None = None
     perceiver: Perceiver | None = None
     sinks: list[Sink] = []
@@ -95,7 +208,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 except RuntimeError as e:
                     print(f"virtual camera unavailable, preview only: {e}", file=sys.stderr)
             stats = Stats(config.stats.window)
-            run(source, sinks, pipeline, stats, poll_key=preview.poll_key)
+            run(
+                source,
+                sinks,
+                pipeline,
+                stats,
+                poll_key=preview.poll_key,
+                stats_log=args.stats_log,
+            )
     except RuntimeError as e:
         print(e, file=sys.stderr)
         return 1

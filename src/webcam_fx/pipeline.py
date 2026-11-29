@@ -2,6 +2,8 @@
 
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
+from pathlib import Path
 from typing import cast
 
 import cv2
@@ -15,7 +17,7 @@ from webcam_fx.gestures import GestureDebouncer
 from webcam_fx.perception import Perceiver
 from webcam_fx.sinks import Sink
 from webcam_fx.sources import FrameSource
-from webcam_fx.stats import StageTimer, Stats, draw_overlay
+from webcam_fx.stats import StageTimer, Stats, append_stats_line, draw_overlay
 from webcam_fx.types import Frame, FrameContext, Image
 
 _VIEWS = ("output", "mask", "background")
@@ -72,6 +74,15 @@ class Pipeline:
         elif key == ord("2"):
             self._pending.append("glitch")
 
+    def metrics(self) -> dict[str, object]:
+        """State for the stats log: numbers and labels, never image data."""
+        return {
+            "background": self.background.metrics,
+            "effect": self.disintegrate.state,
+            "view": self.view,
+            "tuning": asdict(self.config.background),
+        }
+
     def status(self) -> list[str]:
         lines = [f"background known: {self.background.coverage:.0%}", self.background.status]
         if self.background.coverage < 0.95:
@@ -93,6 +104,7 @@ def run(
     max_frames: int | None = None,
     show_stats: bool = True,
     poll_key: Callable[[], int] | None = None,
+    stats_log: Path | None = None,
 ) -> None:
     timer = StageTimer()
     stats.camera = getattr(source, "info", {})
@@ -129,5 +141,8 @@ def run(
                 break
             if key == ord("s"):
                 show_stats = not show_stats
+            elif key == ord("l"):
+                if stats_log is not None:
+                    append_stats_line(stats_log, stats, pipeline.metrics())
             else:
                 pipeline.handle_key(key)

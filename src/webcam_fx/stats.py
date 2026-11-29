@@ -1,9 +1,12 @@
 """Per-stage timing and rolling frame statistics."""
 
+import json
+import sys
 import time
 from collections import deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -140,6 +143,19 @@ class Stats:
             else:
                 rows.append((f"capture {k}", v))
         return "\n".join(["| metric | value |", "|---|---|"] + [f"| {k} | {v} |" for k, v in rows])
+
+
+def append_stats_line(path: Path, stats: Stats, extra: Mapping[str, object]) -> None:
+    """Append one JSON line of numbers. A failed write must not stop the video."""
+    record = {"time": round(time.time(), 3), **stats.summary(), **extra}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(record) + "\n")
+    except OSError as e:
+        print(f"stats log not written: {e}", file=sys.stderr)
+    else:
+        print(f"stats line appended to {path}", file=sys.stderr)
 
 
 def draw_overlay(image: Image, stats: Stats, extra: Sequence[str] = ()) -> None:

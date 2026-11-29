@@ -26,6 +26,7 @@ uv run webcam-fx --vcam                   # also send to the OBS virtual camera
 | | `d` | cycle debug view: output, mask, background |
 | | `r` | forget the learned background |
 | | `s` | toggle stats overlay |
+| | `l` | append current stats to `webcam-fx-stats.jsonl` (numbers only, git-ignored) |
 | | `q` / `Esc` | quit |
 
 Other options: `--camera N`, `--width/--height/--fps`, `--source FILE|synthetic`, `--bench N`, `--effect disintegrate|glitch`.

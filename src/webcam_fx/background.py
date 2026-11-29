@@ -20,9 +20,6 @@ _FILL = 8  # the unknown-pixel fill is computed at 1/8 resolution
 _GUARD = 8  # the global-change guard samples every 8th pixel
 _GUARD_MIN = 0.05  # known non-person fraction below which the guard cannot judge
 _GAIN_MIN = 50  # ring samples (at 1/4 resolution) needed to re-estimate the gain
-_GUARD_FLOOR = 6.0  # guard limit in the darkest rooms; sensor noise measures 3 to 5
-_GUARD_RELATIVE = 0.25  # guard limit as a fraction of the stored brightness
-_BLACK = 8.0  # stored brightness below which the model is a dark frame, not a room
 
 
 def _disc(radius_px: int) -> MatLike:
@@ -54,6 +51,27 @@ class BackgroundModel:
         # 1/4-scale model from when the person arrived: how far the whole scene has moved.
         self._ref: npt.NDArray[np.float32] | None = None
         self._ref_known: npt.NDArray[np.bool_] | None = None
+        # Dropout evidence, at 1/4 scale: frames since the mask covered each pixel, and what
+        # the pixel looked like then.
+        self._age: npt.NDArray[np.uint16] | None = None
+        self._last_covered: Image | None = None
+        self._protected = 0.0  # fraction of pixels held by image evidence alone
+        self._limit = config.guard_threshold  # the guard limit used on the last frame
+
+    @property
+    def metrics(self) -> dict[str, object]:
+        """Numbers for the stats log. Never pixel data."""
+        return {
+            "state": "paused" if self.paused else "learning",
+            "d_raw": round(self._delta_raw, 2),
+            "d_corrected": round(self._delta, 2),
+            "guard_limit": round(self._limit, 2),
+            "hold_left_s": round(self._hold_left, 2) if self.paused else 0.0,
+            "gain": [round(float(g), 3) for g in self._gain],
+            "coverage": round(self.coverage, 4),
+            "person": self._person,
+            "dropout_protected": round(self._protected, 4),
+        }
 
     @property
     def status(self) -> str:
@@ -68,6 +86,7 @@ class BackgroundModel:
     def reset(self) -> None:
         self._bg = self._known = self._fill = self._changed_since = None
         self._held = self._learned = self._ref = self._ref_known = None
+        self._age = self._last_covered = None
         self._frames = 0
         self._gain = np.ones(3, np.float32)
 
@@ -88,6 +107,7 @@ class BackgroundModel:
             self._bg = np.zeros((h, w, 3), np.float32)
             self._known = np.zeros((h, w), np.uint8)
             self._fill = self._held = self._ref = self._ref_known = None
+            self._age = self._last_covered = None
             self._changed_since = None
         self._learned = None
         self._frames += 1  # counted while paused too, or a due fill would rerun every frame
@@ -99,6 +119,9 @@ class BackgroundModel:
         else:
             np.maximum(small, self._held * self._decay, out=self._held)
         held = self._held
+        lh, lw = small.shape
+        still = self._still_there(frame[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL], small)
+        held[still] = 1.0
         grown = cv2.dilate(held, _disc(self._config.margin_px))
         # Threshold after a bilinear upsample: a nearest one left 4 px stair steps in the
         # boundary of what was learned when, visible as a stepped outline when hidden.
@@ -106,7 +129,8 @@ class BackgroundModel:
             cv2.convertScaleAbs(grown, alpha=255), (w, h), interpolation=cv2.INTER_LINEAR
         )
         _, safe = cv2.threshold(up, 255 * self._config.safe_threshold, 255, cv2.THRESH_BINARY_INV)
-        self._absent = 0 if np.any(small >= 0.5) else self._absent + 1
+        present = np.any(small >= 0.5) or np.count_nonzero(still) >= _GAIN_MIN
+        self._absent = 0 if present else self._absent + 1
         self._person = self._absent < self._config.absent_frames
         self._update_gain(frame, held, grown)
 
@@ -121,6 +145,47 @@ class BackgroundModel:
         cv2.accumulateWeighted(frame, self._bg, self._config.alpha, mask=seen_before)
         cv2.bitwise_or(self._known, safe, dst=self._known)
         self._learned = safe
+
+    def _still_there(self, live: MatLike, mask: MatLike) -> npt.NDArray[np.bool_]:
+        """Pixels the mask lost but the image says the person still covers (1/4 scale).
+
+        A known pixel is still covered while it differs from the stored room. A never-seen
+        pixel has no room to compare with, so it is covered while it looks as it did when
+        the mask last covered it. Protection ends after dropout_max_frames either way.
+        """
+        assert self._known is not None and self._bg is not None
+        cfg = self._config
+        if cfg.dropout_mode == "legacy":
+            return np.zeros(mask.shape, np.bool_)
+        # Solid core only: the mask's soft rim also covers room pixels, which look unchanged
+        # after the person leaves and would stay protected for the whole maximum hold.
+        solid = cv2.erode(
+            (mask >= 0.5).astype(np.uint8),
+            np.ones((3, 3), np.uint8),
+            borderType=cv2.BORDER_CONSTANT,
+            borderValue=0,  # the default border would keep a rim at the frame edge
+        )
+        covered = solid > 0
+        if self._age is None or self._last_covered is None:
+            self._age = np.full(mask.shape, cfg.dropout_max_frames + 1, np.uint16)
+            self._last_covered = cast(Image, np.array(live))
+        self._age = np.where(
+            covered, np.uint16(0), np.minimum(self._age, cfg.dropout_max_frames) + 1
+        ).astype(np.uint16)
+        self._last_covered[covered] = np.asarray(live)[covered]
+        lost = (self._age > 0) & (self._age <= cfg.dropout_max_frames)
+        if self.paused or not lost.any():  # paused: the stored room is not comparable
+            self._protected = 0.0
+            return np.zeros(mask.shape, np.bool_)
+        lh, lw = mask.shape
+        known = self._known[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL] > 0
+        stored = self._bg[: lh * _SMALL : _SMALL, : lw * _SMALL : _SMALL] * self._gain
+        now = np.asarray(live, np.float32)
+        differs = np.abs(now - stored).max(axis=2) > cfg.dropout_diff
+        unchanged = np.abs(now - self._last_covered).max(axis=2) <= cfg.dropout_diff
+        still = lost & ((known & differs) | (~known & unchanged))
+        self._protected = float(np.count_nonzero(still)) / still.size
+        return still
 
     def _update_gain(self, frame: Image, small: MatLike, grown: MatLike) -> None:
         """Track auto-exposure / white balance: live vs stored in a ring around the person.
@@ -191,10 +256,11 @@ class BackgroundModel:
             self._delta = float(np.abs(live - stored * gain).mean())
             level = float(stored.mean())
             # Relative in dim rooms: the clamped gain hides a black frame from a fixed limit.
-            limit = min(max(_GUARD_RELATIVE * level, _GUARD_FLOOR), self._config.guard_threshold)
-            if self._delta <= limit:
+            cfg = self._config
+            self._limit = min(max(cfg.guard_relative * level, cfg.guard_floor), cfg.guard_threshold)
+            if self._delta <= self._limit:
                 self._changed_since = None
-            elif level < _BLACK:
+            elif level < cfg.black_level:
                 # The model is a dark frame (camera warm-up, long-covered lens) and the
                 # camera now sees a room. Nothing is worth keeping, even with a person here.
                 self._forget()
