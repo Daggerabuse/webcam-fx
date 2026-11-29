@@ -1,6 +1,6 @@
 # webcam-fx
 
-[![CI](../../actions/workflows/ci.yml/badge.svg)](../../actions/workflows/ci.yml)
+[![CI](https://github.com/Daggerabuse/webcam-fx/actions/workflows/ci.yml/badge.svg)](https://github.com/Daggerabuse/webcam-fx/actions/workflows/ci.yml)
 
 Real-time, gesture-driven webcam effects. Make a peace sign and you vanish from your own video, leaving the room behind you. Give a thumbs up and you come back. It runs locally on the CPU and can feed Discord, Zoom, Teams or OBS through a virtual camera.
 
@@ -9,7 +9,7 @@ Inspired by VanishCam by Nicovic17; no code from it is used.
 ## What it does
 
 - **Vanish effects:** four ways to disappear, each with a matching reverse when you return.
-- **Learned background:** the room behind you is learned while you move, or captured once as a clean plate.
+- **Learned background:** by default the empty room is captured once as a clean plate; continuous learning, which learns it while you move, is the alternative.
 - **Gesture control:** gestures are debounced, so ordinary hand movement should not trigger them.
 - **Toggle effects:** an echo trail and a glitch can run on their own or on top of a vanish.
 - **Measured performance:** every frame is timed per stage, and `--bench` prints FPS and latency.
@@ -192,6 +192,10 @@ uv run ruff check
 uv run ruff format --check
 uv run mypy src
 ```
+
+## How I built this
+
+Built with Claude Code as a coding assistant; I designed the features, tested everything live and made the decisions.
 
 ## License
 
