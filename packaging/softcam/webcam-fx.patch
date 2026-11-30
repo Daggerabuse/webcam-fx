@@ -1,3 +1,23 @@
+diff --git a/src/baseclasses/BaseClasses.vcxproj b/src/baseclasses/BaseClasses.vcxproj
+index 54b380d..90708d2 100644
+--- a/src/baseclasses/BaseClasses.vcxproj
++++ b/src/baseclasses/BaseClasses.vcxproj
+@@ -125,6 +125,7 @@
+       <TargetEnvironment>X64</TargetEnvironment>
+     </Midl>
+     <ClCompile>
++      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <AdditionalIncludeDirectories>.;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+       <PrecompiledHeader />
+@@ -141,6 +142,7 @@
+   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+     <Midl />
+     <ClCompile>
++      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <AdditionalIncludeDirectories>.;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+       <PreprocessorDefinitions>WIN32;NDEBUG;_LIB;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+       <PrecompiledHeader>
 diff --git a/src/softcam/softcam.cpp b/src/softcam/softcam.cpp
 index 8cea836..a5e267f 100644
 --- a/src/softcam/softcam.cpp
@@ -22,6 +42,44 @@ index 8cea836..a5e267f 100644
  const GUID &FILTER_CLASSID = CLSID_DShowSoftcam;
  
  const AMOVIESETUP_MEDIATYPE s_pin_types[] =
+diff --git a/src/softcam/softcam.vcxproj b/src/softcam/softcam.vcxproj
+index e40d9ab..60638d8 100644
+--- a/src/softcam/softcam.vcxproj
++++ b/src/softcam/softcam.vcxproj
+@@ -156,6 +156,7 @@
+   </ItemDefinitionGroup>
+   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+     <ClCompile>
++      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <WarningLevel>Level4</WarningLevel>
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <SDLCheck>true</SDLCheck>
+@@ -170,7 +171,7 @@
+       <OptimizeReferences>true</OptimizeReferences>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <ModuleDefinitionFile>softcam.def</ModuleDefinitionFile>
+-      <AdditionalDependencies>winmm.lib;msvcrt.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies)</AdditionalDependencies>
++      <AdditionalDependencies>winmm.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+     </Link>
+     <PostBuildEvent>
+       <Command>@if not exist $(SolutionDir)dist mkdir $(SolutionDir)dist
+@@ -194,6 +195,7 @@
+   </ItemDefinitionGroup>
+   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+     <ClCompile>
++      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <WarningLevel>Level4</WarningLevel>
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <SDLCheck>true</SDLCheck>
+@@ -208,7 +210,7 @@
+       <OptimizeReferences>true</OptimizeReferences>
+       <GenerateDebugInformation>true</GenerateDebugInformation>
+       <ModuleDefinitionFile>softcam.def</ModuleDefinitionFile>
+-      <AdditionalDependencies>winmm.lib;msvcrt.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies)</AdditionalDependencies>
++      <AdditionalDependencies>winmm.lib;kernel32.lib;user32.lib;gdi32.lib;winspool.lib;comdlg32.lib;advapi32.lib;shell32.lib;ole32.lib;oleaut32.lib;uuid.lib;odbc32.lib;odbccp32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+     </Link>
+     <PostBuildEvent>
+       <Command>@if not exist $(SolutionDir)dist mkdir $(SolutionDir)dist
 diff --git a/src/softcamcore/DShowSoftcam.cpp b/src/softcamcore/DShowSoftcam.cpp
 index 024d978..78aa7fa 100644
 --- a/src/softcamcore/DShowSoftcam.cpp
@@ -68,3 +126,23 @@ index 43371b4..4cc64df 100644
  
  
  struct FrameBuffer::Header
+diff --git a/src/softcamcore/softcamcore.vcxproj b/src/softcamcore/softcamcore.vcxproj
+index babc0b7..ef01e3f 100644
+--- a/src/softcamcore/softcamcore.vcxproj
++++ b/src/softcamcore/softcamcore.vcxproj
+@@ -120,6 +120,7 @@
+   </ItemDefinitionGroup>
+   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+     <ClCompile>
++      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <WarningLevel>Level4</WarningLevel>
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <SDLCheck>true</SDLCheck>
+@@ -137,6 +138,7 @@
+   </ItemDefinitionGroup>
+   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
+     <ClCompile>
++      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+       <WarningLevel>Level4</WarningLevel>
+       <FunctionLevelLinking>true</FunctionLevelLinking>
+       <SDLCheck>true</SDLCheck>

@@ -26,3 +26,6 @@ captures/
 bench_*.json
 *.jsonl
 build/
+
+# softcam DLLs: built by the release workflow, never committed
+packaging/softcam/bin/

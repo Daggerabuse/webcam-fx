@@ -235,7 +235,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="experimental: motion-aware mask smoothing and image-guided edges",
     )
-    p.add_argument("--vcam", action="store_true", help="also send to the OBS virtual camera")
+    p.add_argument(
+        "--vcam",
+        action="store_true",
+        help="also send to the webcam-fx camera if installed, else the OBS virtual camera",
+    )
     p.add_argument(
         "--output-window",
         action="store_true",

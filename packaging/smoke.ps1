@@ -11,10 +11,20 @@ $banned = Get-ChildItem $App -Recurse -File |
 if ($banned) { throw "files that must not ship: $($banned.FullName)" }
 
 $notices = "Tcl-license.terms.txt", "Tk-license.terms.txt", "OpenSSL-LICENSE.txt",
-    "libffi-LICENSE.txt", "flatbuffers-LICENSE.txt", "Python-LICENSE.txt", "webcam-fx-LICENSE.txt"
+    "libffi-LICENSE.txt", "flatbuffers-LICENSE.txt", "Python-LICENSE.txt", "webcam-fx-LICENSE.txt",
+    "softcam-LICENSE.txt", "Windows-classic-samples-LICENSE.txt"
 foreach ($notice in $notices) {
     if (-not (Test-Path (Join-Path $App "licenses\$notice"))) { throw "licence notice missing: $notice" }
 }
+# The webcam-fx camera: both DLLs, with the machine type each is for.
+foreach ($arch in @{ dir = "x64"; machine = 0x8664 }, @{ dir = "x86"; machine = 0x14C }) {
+    $dll = Join-Path $App "_internal\softcam\$($arch.dir)\softcam.dll"
+    if (-not (Test-Path $dll)) { throw "webcam-fx camera DLL missing: $dll" }
+    $bytes = [IO.File]::ReadAllBytes($dll)
+    $machine = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 4)
+    if ($machine -ne $arch.machine) { throw "$dll has machine type 0x$('{0:X}' -f $machine)" }
+}
+
 $tools = Get-ChildItem (Join-Path $App "licenses") -Directory |
     Where-Object { $_.Name -match "^(altgraph|pefile|pywin32-ctypes|macholib|setuptools|pyinstaller-hooks-contrib)$" }
 if ($tools) { throw "build-only tools listed in licenses: $($tools.Name)" }

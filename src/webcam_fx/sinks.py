@@ -1,10 +1,11 @@
 """Frame sinks: headless counter, OpenCV preview window, virtual camera."""
 
 import sys
-from typing import Protocol
+from typing import Any, Protocol
 
 import cv2
 
+from webcam_fx import softcam
 from webcam_fx.types import Image
 
 
@@ -87,7 +88,7 @@ class OutputWindowSink:
 
 
 class VirtualCamSink:
-    """Sends frames to a system virtual camera (OBS Virtual Camera on Windows).
+    """Sends frames to the installed webcam-fx camera (softcam), else to pyvirtualcam.
 
     Raises RuntimeError with a one-line reason when it cannot be created, so the
     caller can fall back to preview only.
@@ -97,11 +98,20 @@ class VirtualCamSink:
     _failed = False  # set when a send fails; the preview carries on without this sink
 
     def __init__(self, width: int, height: int, fps: int) -> None:
+        dll = softcam.installed()
+        if dll is not None:
+            try:
+                self._cam: Any = softcam.Softcam(softcam.load(dll), width, height)
+            except (OSError, AttributeError, ValueError) as e:  # bad DLL, missing export, size
+                raise RuntimeError(f"the webcam-fx camera could not be started: {e}") from e
+            self._size: tuple[int, int] = self._cam.size  # rounded down to multiples of 4
+            self.device: str = self._cam.device
+            return
         try:
             import pyvirtualcam  # optional GPLv2 dependency: the "vcam" extra
         except ImportError as e:
             if getattr(sys, "frozen", False):
-                why = "the Windows app has no built-in virtual camera; see the README"
+                why = "the webcam-fx camera is not installed; see the README"
             else:
                 why = "pyvirtualcam is not installed; run: uv sync --extra vcam"
             raise RuntimeError(why) from e
@@ -110,7 +120,7 @@ class VirtualCamSink:
         except RuntimeError as e:
             raise RuntimeError(f"no virtual camera backend (is OBS Studio installed?): {e}") from e
         self._size = (width, height)
-        self.device: str = self._cam.device
+        self.device = self._cam.device
 
     def send(self, image: Image) -> None:
         if self._failed:

@@ -25,14 +25,104 @@ jobs:
       - run: uv run mypy src
       - run: uv run pytest
 
+  # The webcam-fx camera: tshino/softcam at a pinned SHA plus our patch (name, CLSID,
+  # shared-memory names, static runtime). Bumping softcam means changing the SHA and
+  # the patch checksum in tests/test_softcam.py.
+  softcam:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      SOFTCAM_SHA: afb424c2415b04da627fa1a7b4706575c2ba3010 # tshino/softcam v1.8.1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check out softcam at the pinned SHA (LF, so the patch applies)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git init -q softcam-src
+          git -C softcam-src config core.autocrlf false
+          git -C softcam-src fetch -q --depth 1 https://github.com/tshino/softcam.git $env:SOFTCAM_SHA
+          git -C softcam-src checkout -q FETCH_HEAD
+          if ((git -C softcam-src rev-parse HEAD) -ne $env:SOFTCAM_SHA) { throw "wrong softcam commit" }
+
+      - name: Apply the webcam-fx patch
+        run: git -C softcam-src apply -v ../packaging/softcam/webcam-fx.patch
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build Release x64 and Win32
+        working-directory: softcam-src
+        run: |
+          foreach ($p in "x64", "Win32") {
+            msbuild softcam.sln /m /t:softcam /p:Configuration=Release /p:Platform=$p
+            if ($LASTEXITCODE) { throw "msbuild $p failed" }
+          }
+
+      - name: Check exports, names and the static runtime
+        working-directory: softcam-src
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find "VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1
+          if (-not $dumpbin) { throw "dumpbin not found" }
+          $wanted = "DllCanUnloadNow DllGetClassObject DllRegisterServer DllUnregisterServer scCreateCamera scDeleteCamera scIsConnected scSendFrame scWaitForConnection".Split(" ")
+          $u16 = [Text.Encoding]::Unicode
+          $ansi = [Text.Encoding]::ASCII
+          foreach ($p in "x64", "Win32") {
+            $dll = "$p\Release\softcam.dll"
+            "== $dll  SHA-256 $((Get-FileHash $dll).Hash.ToLower())"
+            & $dumpbin /nologo /headers $dll | Select-String "machine \("
+
+            $exports = & $dumpbin /nologo /exports $dll
+            $missing = $wanted | Where-Object { -not ($exports -match "\s$_(\s|$)") }
+            if ($missing) { $exports; throw "$dll is missing exports: $missing" }
+
+            # Latin-1 maps bytes 1:1 onto chars, so Contains works as a byte search.
+            $bytes = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($dll))
+            $has = { param($s, $enc) $bytes.Contains([Text.Encoding]::GetEncoding(28591).GetString($enc.GetBytes($s))) }
+            foreach ($s in "webcam-fx", "webcam-fx Stream") {
+              if (-not (& $has "$s`0" $u16)) { throw "$dll has no UTF-16 string '$s'" }
+            }
+            foreach ($s in "webcam-fx/NamedMutex", "webcam-fx/SharedMemory") {
+              if (-not (& $has "$s`0" $ansi)) { throw "$dll has no string '$s'" }
+            }
+            if (& $has "DirectShow Softcam" $u16) { throw "$dll still has the UTF-16 name 'DirectShow Softcam'" }
+            if (& $has "DirectShow Softcam/" $ansi) { throw "$dll still has the upstream shared-memory/mutex names" }
+
+            # The DLL loads inside Zoom, Discord and browsers, which may lack our VC++ runtime.
+            $deps = & $dumpbin /nologo /dependents $dll | Select-String "^\s+\S+\.dll$" | ForEach-Object { $_.Line.Trim() }
+            "dependencies: $($deps -join ', ')"
+            $crt = $deps | Where-Object { $_ -match "^(vcruntime|msvcp|ucrtbase|api-ms-win-crt-)" }
+            if ($crt) { throw "$dll needs the VC++ runtime (not /MT): $crt" }
+            "exports, names and static runtime: ok"
+          }
+
+      - name: Collect the DLLs
+        run: |
+          foreach ($p in @{ src = "x64"; dst = "x64" }, @{ src = "Win32"; dst = "x86" }) {
+            New-Item -ItemType Directory -Force "out\$($p.dst)" | Out-Null
+            Copy-Item "softcam-src\$($p.src)\Release\softcam.dll" "out\$($p.dst)\"
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: softcam-dlls
+          path: out/
+
   build:
-    needs: check
+    needs: [check, softcam]
     runs-on: windows-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: softcam-dlls
+          path: packaging/softcam/bin
 
       - name: Install the build environment (no dev tools, no pyvirtualcam)
         run: uv sync --locked --no-dev --group build

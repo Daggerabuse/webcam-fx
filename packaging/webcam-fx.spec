@@ -10,11 +10,20 @@ from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 root = Path(SPECPATH).parent
 
+# The webcam-fx camera DLLs, as data: the x86 one must not go through binary analysis.
+# The release workflow builds them into packaging/softcam/bin; smoke.ps1 requires them.
+softcam_dlls = [
+    (str(dll), f"softcam/{dll.parent.name}")
+    for dll in sorted((root / "packaging" / "softcam" / "bin").glob("*/softcam.dll"))
+]
+if not softcam_dlls:
+    print("WARNING: no softcam DLLs in packaging/softcam/bin; the build has no webcam-fx camera")
+
 a = Analysis(
     [str(root / "packaging" / "entry.py")],
     pathex=[str(root / "src")],
     binaries=collect_dynamic_libs("mediapipe"),  # libmediapipe.dll is loaded through ctypes
-    datas=collect_data_files("mediapipe"),
+    datas=collect_data_files("mediapipe") + softcam_dlls,
     hiddenimports=["mediapipe.tasks.c"],
     # sounddevice: unused audio that would ship PortAudio's ASIO builds; mediapipe runs without it.
     excludes=["pyvirtualcam", "sounddevice", "_sounddevice_data"],
