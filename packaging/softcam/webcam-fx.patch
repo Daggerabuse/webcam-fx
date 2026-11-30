@@ -1,0 +1,70 @@
+diff --git a/src/softcam/softcam.cpp b/src/softcam/softcam.cpp
+index 8cea836..a5e267f 100644
+--- a/src/softcam/softcam.cpp
++++ b/src/softcam/softcam.cpp
+@@ -7,16 +7,16 @@
+ #include <softcamcore/SenderAPI.h>
+ 
+ 
+-// {AEF3B972-5FA5-4647-9571-358EB472BC9E}
++// {956F4CB5-DD50-4CFF-8BD1-61A7CCCDFA5D} (webcam-fx; upstream softcam uses {AEF3B972-5FA5-4647-9571-358EB472BC9E})
+ DEFINE_GUID(CLSID_DShowSoftcam,
+-0xaef3b972, 0x5fa5, 0x4647, 0x95, 0x71, 0x35, 0x8e, 0xb4, 0x72, 0xbc, 0x9e);
++0x956f4cb5, 0xdd50, 0x4cff, 0x8b, 0xd1, 0x61, 0xa7, 0xcc, 0xcd, 0xfa, 0x5d);
+ 
+ 
+ namespace {
+ 
+ // Setup data
+ 
+-const wchar_t FILTER_NAME[] = L"DirectShow Softcam";
++const wchar_t FILTER_NAME[] = L"webcam-fx";
+ const GUID &FILTER_CLASSID = CLSID_DShowSoftcam;
+ 
+ const AMOVIESETUP_MEDIATYPE s_pin_types[] =
+diff --git a/src/softcamcore/DShowSoftcam.cpp b/src/softcamcore/DShowSoftcam.cpp
+index 024d978..78aa7fa 100644
+--- a/src/softcamcore/DShowSoftcam.cpp
++++ b/src/softcamcore/DShowSoftcam.cpp
+@@ -164,7 +164,7 @@ CUnknown * Softcam::CreateInstance(
+ }
+ 
+ Softcam::Softcam(LPUNKNOWN lpunk, const GUID& clsid, HRESULT *phr) :
+-    CSource(NAME("DirectShow Softcam"), lpunk, clsid),
++    CSource(NAME("webcam-fx"), lpunk, clsid),
+     m_frame_buffer(FrameBuffer::open()),
+     m_valid(m_frame_buffer ? true : false),
+     m_width(m_frame_buffer.width()),
+@@ -175,7 +175,7 @@ Softcam::Softcam(LPUNKNOWN lpunk, const GUID& clsid, HRESULT *phr) :
+     // Calling the SoftcamStream constructor results in calling the CBaseOutputPin
+     // constructor which registers the instance to this Softcam instance by calling
+     // CSource::AddPin().
+-    (void)new SoftcamStream(phr, this, L"DirectShow Softcam Stream");
++    (void)new SoftcamStream(phr, this, L"webcam-fx Stream");
+ }
+ 
+ 
+@@ -368,7 +368,7 @@ Softcam::releaseFrameBuffer()
+ SoftcamStream::SoftcamStream(HRESULT *phr,
+                          Softcam *pParent,
+                          LPCWSTR pPinName) :
+-    CSourceStream(NAME("DirectShow Softcam Stream"), phr, pParent, pPinName),
++    CSourceStream(NAME("webcam-fx Stream"), phr, pParent, pPinName),
+     m_valid(pParent->valid()),
+     m_width(pParent->width()),
+     m_height(pParent->height())
+diff --git a/src/softcamcore/FrameBuffer.cpp b/src/softcamcore/FrameBuffer.cpp
+index 43371b4..4cc64df 100644
+--- a/src/softcamcore/FrameBuffer.cpp
++++ b/src/softcamcore/FrameBuffer.cpp
+@@ -7,8 +7,8 @@
+ namespace softcam {
+ 
+ 
+-const char NamedMutexName[] = "DirectShow Softcam/NamedMutex";
+-const char SharedMemoryName[] = "DirectShow Softcam/SharedMemory";
++const char NamedMutexName[] = "webcam-fx/NamedMutex";
++const char SharedMemoryName[] = "webcam-fx/SharedMemory";
+ 
+ 
+ struct FrameBuffer::Header

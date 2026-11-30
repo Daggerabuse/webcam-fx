@@ -1,0 +1,2 @@
+# git apply needs the patch byte-for-byte; keep it LF on Windows checkouts too.
+*.patch -text
