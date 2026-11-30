@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import Path
 
+from webcam_fx import camera_install
 from webcam_fx.background import scaled_radius
 from webcam_fx.config import CaptureConfig, Config
 from webcam_fx.effects import EFFECTS
@@ -212,6 +213,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--source", help="video file path, or 'synthetic'")
     p.add_argument("--fetch-models", action="store_true", help="download the models, then exit")
+    setup = p.add_mutually_exclusive_group()
+    setup.add_argument(
+        "--vcam-install",
+        action="store_true",
+        help="Windows app, as administrator: install or update the webcam-fx camera, then exit",
+    )
+    setup.add_argument(
+        "--vcam-uninstall",
+        action="store_true",
+        help="Windows app, as administrator: remove the webcam-fx camera, then exit",
+    )
     p.add_argument(
         "--bench",
         type=_bounded(int, 1, 10_000_000),
@@ -318,6 +330,10 @@ def _close_all(closers: Sequence[Callable[[], None]]) -> None:
 def main(argv: Sequence[str] | None = None) -> int:
     p = build_parser()
     args = p.parse_args(argv)
+    if args.vcam_install:
+        return camera_install.install()
+    if args.vcam_uninstall:
+        return camera_install.uninstall()
     if args.fetch_models:
         try:
             return 0 if fetch(Config().perception.models_dir) else 1

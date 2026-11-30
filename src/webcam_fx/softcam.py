@@ -5,7 +5,6 @@ browsers are always the same build (see packaging/softcam).
 """
 
 import ctypes
-import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,11 +13,24 @@ import numpy as np
 
 from webcam_fx.types import Image
 
-DLL = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "webcam-fx/camera/x64/softcam.dll"
+
+def camera_dir() -> Path:
+    """%ProgramFiles%\\webcam-fx\\camera, read from HKLM: a user can override the variable."""
+    if sys.platform != "win32":
+        raise OSError("the webcam-fx camera is Windows only")
+    import winreg
+
+    key = r"SOFTWARE\Microsoft\Windows\CurrentVersion"
+    flags = winreg.KEY_READ | winreg.KEY_WOW64_64KEY
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, flags) as k:
+        return Path(winreg.QueryValueEx(k, "ProgramFilesDir")[0]) / "webcam-fx" / "camera"
 
 
 def installed() -> Path | None:
-    return DLL if sys.platform == "win32" and DLL.is_file() else None
+    if sys.platform != "win32":
+        return None
+    dll = camera_dir() / "x64" / "softcam.dll"
+    return dll if dll.is_file() else None
 
 
 def load(path: Path) -> ctypes.CDLL:
