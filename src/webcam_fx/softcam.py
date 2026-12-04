@@ -5,6 +5,7 @@ browsers are always the same build (see packaging/softcam).
 """
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -26,11 +27,30 @@ def camera_dir() -> Path:
         return Path(winreg.QueryValueEx(k, "ProgramFilesDir")[0]) / "webcam-fx" / "camera"
 
 
-def installed() -> Path | None:
+CLSID = "{956F4CB5-DD50-4CFF-8BD1-61A7CCCDFA5D}"  # from packaging/softcam/webcam-fx.patch
+
+
+def registered_dll(arch: str) -> Path | None:
+    """The DLL that this arch's COM registration points at: apps load exactly that one."""
     if sys.platform != "win32":
         return None
-    dll = camera_dir() / "x64" / "softcam.dll"
-    return dll if dll.is_file() else None
+    import winreg
+
+    view = winreg.KEY_WOW64_64KEY if arch == "x64" else winreg.KEY_WOW64_32KEY
+    key = rf"SOFTWARE\Classes\CLSID\{CLSID}\InprocServer32"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_READ | view) as k:
+            return Path(str(winreg.QueryValueEx(k, "")[0]))
+    except OSError:
+        return None
+
+
+def installed() -> Path | None:
+    """The registered x64 DLL, when it is a file inside camera_dir (the version folder moves)."""
+    dll = registered_dll("x64")
+    if dll is None or not dll.is_file():
+        return None
+    return dll if camera_dir() in Path(os.path.abspath(dll)).parents else None
 
 
 def load(path: Path) -> ctypes.CDLL:
